@@ -1,9 +1,9 @@
-package software.ulpgc.chess;
+package software.ulpgc.chess.game;
 
-import software.ulpgc.chess.application.domain.Game;
-import software.ulpgc.chess.application.ports.out.GameRepositoryPort;
-import software.ulpgc.chess.application.usecases.CreateGameUseCase;
-import software.ulpgc.chess.infrastructure.adapters.out.InMemoryGameRepository;
+import software.ulpgc.chess.game.architecture.model.Game;
+import software.ulpgc.chess.game.architecture.ports.out.GameRepositoryPort;
+import software.ulpgc.chess.game.architecture.domain.CreateGameUseCase;
+import software.ulpgc.chess.game.infrastructure.adapters.InMemoryGameRepository;
 
 public class Main {
     static void main() {
@@ -20,7 +20,7 @@ public class Main {
         System.out.println("- Estado: " + game.state());
         System.out.println("- Tablero inicializado: " + (game.currentBoard() != null ? "Sí (32 piezas)" : "No"));
         System.out.println("- Pieza en e2: " + game.currentBoard().getPieceAt(
-                software.ulpgc.chess.application.domain.Coordinates.fromString("e2")
+                software.ulpgc.chess.game.architecture.model.Coordinates.fromString("e2")
         ).get());
     }
 }
