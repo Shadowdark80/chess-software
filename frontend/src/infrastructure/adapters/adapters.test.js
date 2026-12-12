@@ -1,0 +1,143 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createGameHttpAdapter } from './http/GameHttpAdapter.js'
+import { createMockGameAdapter } from './mock/MockGameAdapter.js'
+import { createLocalRoomAdapter } from './local/LocalRoomAdapter.js'
+import { createLocalHistoryAdapter } from './local/LocalHistoryAdapter.js'
+import { createSessionPlayerAdapter } from './local/SessionPlayerAdapter.js'
+import { createMemoryStorage, createStorageMap } from './local/storageMap.js'
+
+const ana = { id: 'a', name: 'Ana' }
+const bob = { id: 'b', name: 'Bob' }
+const response = (status, body) => ({ ok: status < 400, status, json: async () => body })
+
+describe('GameHttpAdapter', () => {
+  it('sends the game-service contract', async () => {
+    const fetchFn = vi.fn(async () => response(200, { id: 'g1' }))
+    const games = createGameHttpAdapter('/api/games', fetchFn)
+    await games.create(ana, bob)
+    await games.get('g1')
+    await games.move('g1', 'a', 'e2', 'e4')
+    await games.resign('g1', 'b')
+    expect(fetchFn.mock.calls.map(([url, options]) => [url, options.method, options.body])).toEqual([
+      ['/api/games', 'POST', JSON.stringify({ whitePlayer: ana, blackPlayer: bob })],
+      ['/api/games/g1', 'GET', undefined],
+      ['/api/games/g1/moves', 'POST', JSON.stringify({ playerId: 'a', from: 'e2', to: 'e4' })],
+      ['/api/games/g1/resign', 'POST', JSON.stringify({ playerId: 'b' })],
+    ])
+  })
+
+  it('turns error bodies into errors with status', async () => {
+    const games = createGameHttpAdapter('/api/games', async () => response(422, { status: 422, message: 'Invalid move e2-e5' }))
+    await expect(games.move('g1', 'a', 'e2', 'e5')).rejects.toMatchObject({ status: 422, message: 'Invalid move e2-e5' })
+  })
+
+  it('reports a backend that is down', async () => {
+    const games = createGameHttpAdapter('/api/games', async () => { throw new TypeError('Failed to fetch') })
+    await expect(games.get('g1')).rejects.toMatchObject({ status: 503 })
+  })
+
+  it('survives error responses without a JSON body', async () => {
+    const games = createGameHttpAdapter('/api/games', async () => ({ ok: false, status: 500, json: async () => { throw new Error('no json') } }))
+    await expect(games.get('g1')).rejects.toMatchObject({ status: 500, message: 'Error 500' })
+  })
+})
+
+describe('MockGameAdapter', () => {
+  const create = () => createMockGameAdapter({ newId: () => 'g1', now: () => '2026-12-09T12:00:00Z' })
+
+  it('creates a game in progress with the standard board', async () => {
+    const game = await create().create(ana, bob)
+    expect(game).toMatchObject({ id: 'g1', status: 'IN_PROGRESS', turn: 'WHITE', moves: [] })
+    expect(game.board.e1).toBe('WHITE_KING')
+  })
+
+  it('plays moves in turn', async () => {
+    const games = create()
+    await games.create(ana, bob)
+    const game = await games.move('g1', 'a', 'e2', 'e4')
+    expect(game.turn).toBe('BLACK')
+    expect(game.moves).toEqual([{ number: 1, color: 'WHITE', from: 'e2', to: 'e4' }])
+    expect(game.board.e4).toBe('WHITE_PAWN')
+  })
+
+  it('rejects what game-service would reject', async () => {
+    const games = create()
+    await games.create(ana, bob)
+    await expect(games.get('nope')).rejects.toMatchObject({ status: 404 })
+    await expect(games.move('g1', 'b', 'e7', 'e5')).rejects.toMatchObject({ status: 409 })
+    await expect(games.move('g1', 'x', 'e2', 'e4')).rejects.toMatchObject({ status: 409 })
+    await expect(games.move('g1', 'a', 'e7', 'e5')).rejects.toMatchObject({ status: 422 })
+  })
+
+  it('resigns and then refuses more moves', async () => {
+    const games = create()
+    await games.create(ana, bob)
+    const game = await games.resign('g1', 'a')
+    expect(game).toMatchObject({ status: 'FINISHED', result: { outcome: 'BLACK_WINS', reason: 'RESIGNATION' } })
+    expect((await games.create(ana, bob)) && (await games.resign('g1', 'b')).result.outcome).toBe('WHITE_WINS')
+    await expect(games.move('g1', 'a', 'e2', 'e4')).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('can share its games through a storage map', async () => {
+    const storage = createMemoryStorage()
+    const first = createMockGameAdapter({ games: createStorageMap(storage, 'games'), newId: () => 'g1' })
+    const second = createMockGameAdapter({ games: createStorageMap(storage, 'games') })
+    await first.create(ana, bob)
+    expect((await second.get('g1')).whitePlayer).toEqual(ana)
+  })
+})
+
+describe('LocalRoomAdapter', () => {
+  const setup = () => {
+    const games = createMockGameAdapter({ newId: () => 'g1' })
+    const sequence = [0.1, 0.2, 0.3, 0.4, 0.5]
+    let index = 0
+    const random = () => sequence[index++ % sequence.length]
+    return createLocalRoomAdapter(games, createMemoryStorage(), { now: () => '2026-12-09T12:00:00Z', random })
+  }
+
+  it('creates a room with a 5 character code', async () => {
+    const room = await setup().create(ana)
+    expect(room.code).toMatch(/^[A-Z2-9]{5}$/)
+    expect(room).toMatchObject({ host: ana, guest: null, gameId: null })
+  })
+
+  it('creates the game when the guest joins', async () => {
+    const rooms = setup()
+    const { code } = await rooms.create(ana)
+    expect(await rooms.listWaiting()).toHaveLength(1)
+    const joined = await rooms.join(code.toLowerCase(), bob)
+    expect(joined).toMatchObject({ guest: bob, gameId: 'g1' })
+    expect(await rooms.find(code)).toEqual(joined)
+    expect(await rooms.listWaiting()).toEqual([])
+  })
+
+  it('refuses unknown, own or full rooms', async () => {
+    const rooms = setup()
+    const { code } = await rooms.create(ana)
+    await expect(rooms.join('ZZZZZ', bob)).rejects.toMatchObject({ status: 404 })
+    await expect(rooms.join(code, ana)).rejects.toMatchObject({ status: 409 })
+    await rooms.join(code, bob)
+    await expect(rooms.join(code, { id: 'c', name: 'Carla' })).rejects.toMatchObject({ status: 409 })
+  })
+})
+
+describe('LocalHistoryAdapter and SessionPlayerAdapter', () => {
+  it('keeps finished games, newest first', async () => {
+    const history = createLocalHistoryAdapter(createMemoryStorage())
+    await history.save({ id: 'old', updatedAt: '2026-12-01T00:00:00Z' })
+    await history.save({ id: 'new', updatedAt: '2026-12-09T00:00:00Z' })
+    expect((await history.list()).map((game) => game.id)).toEqual(['new', 'old'])
+    expect((await history.get('old')).id).toBe('old')
+    await expect(history.get('none')).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('remembers the player of the tab', () => {
+    const identity = createSessionPlayerAdapter(createMemoryStorage(), () => 'p1')
+    expect(identity.current()).toBeNull()
+    expect(identity.register('Ana')).toEqual({ id: 'p1', name: 'Ana' })
+    expect(identity.current()).toEqual({ id: 'p1', name: 'Ana' })
+    identity.forget()
+    expect(identity.current()).toBeNull()
+  })
+})
