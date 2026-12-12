@@ -1,125 +1,125 @@
 # frontend · Gambito
 
-Aplicación web de `chess-software`, hecha con React + Vite en JavaScript. Desde ella se puede:
-- Elegir un nombre.
-- Crear una sala o unirse a una con un código de 5 letras.
-- Jugar la partida en un tablero interactivo.
-- Rendirse.
-- Consultar el historial de partidas terminadas y reproducirlas movimiento a movimiento.
+Web application of `chess-software`, built with React + Vite in JavaScript. With it you can:
+- Choose a name.
+- Create a room or join one with a 5-letter code.
+- Play the game on an interactive board.
+- Resign.
+- Browse the history of finished games and replay them move by move.
 
-Tiene tema oscuro (por defecto) y claro, y se adapta a pantallas de móvil.
+It has a dark theme (default) and a light one, and adapts to mobile screens.
 
-## Arquitectura hexagonal ligera
+## Light hexagonal architecture
 
-La estructura es la misma que la del backend: `architecture` (lo que el sistema sabe hacer, sin conocer el exterior) e `infrastructure` (lo que conecta con el mundo real).
+The structure is the same as the backend's: `architecture` (what the system can do, without knowing the outside world) and `infrastructure` (what connects to the real world).
 
 ```
 src
-├── main.jsx                          raíz de composición: elige los adaptadores y los inyecta
-├── architecture/                     no importa nada de infrastructure ni de ui
-│   ├── domain/                       funciones puras: tablero, notación, estado de la partida
+├── main.jsx                          composition root: picks the adapters and injects them
+├── architecture/                     imports nothing from infrastructure or ui
+│   ├── domain/                       pure functions: board, notation, game status
 │   │   ├── board.js                  parseBoard, toApiBoard, initialBoard, applyMove, boardAfter, squaresFor, capturedPieces
-│   │   ├── notation.js               glifos, nombres, pares de movimientos, texto del resultado
-│   │   ├── status.js                 qué dice el aviso de estado (tu turno, has ganado…)
+│   │   ├── notation.js               glyphs, names, move pairs, result text
+│   │   ├── status.js                 what the status banner says (your turn, you won…)
 │   │   └── domain.test.js
-│   ├── ports/                        contratos documentados con JSDoc
+│   ├── ports/                        contracts documented with JSDoc
 │   │   ├── GameServicePort.js        game-service: create, get, move, resign
-│   │   ├── RoomServicePort.js        salas: create, join, find, listWaiting
-│   │   ├── PlayerIdentityPort.js     jugador de la pestaña: current, register, forget
-│   │   └── HistoryPort.js            partidas terminadas: save, list, get
-│   └── application/                  casos de uso de interacción; solo conocen los puertos
-│       ├── playerUseCases.js         entrar con un nombre, salir
-│       ├── roomUseCases.js           crear sala, unirse con código, salas abiertas
-│       ├── gameUseCases.js           cargar, mover y rendirse; archiva la partida al terminar
-│       ├── historyUseCases.js        listar y reproducir partidas
+│   │   ├── RoomServicePort.js        rooms: create, join, find, listWaiting
+│   │   ├── PlayerIdentityPort.js     player of the tab: current, register, forget
+│   │   └── HistoryPort.js            finished games: save, list, get
+│   └── application/                  interaction use cases; they only know the ports
+│       ├── playerUseCases.js         enter with a name, leave
+│       ├── roomUseCases.js           create a room, join with a code, open rooms
+│       ├── gameUseCases.js           load, move and resign; archives the game when it ends
+│       ├── historyUseCases.js        list and replay games
 │       └── application.test.js
 ├── infrastructure/
-│   └── adapters/                     implementaciones de los puertos
-│       ├── http/GameHttpAdapter.js   game-service real, vía /api/games (relativo)
-│       ├── mock/MockGameAdapter.js   doble en memoria de game-service (tests y modo demo)
+│   └── adapters/                     implementations of the ports
+│       ├── http/GameHttpAdapter.js   real game-service, through /api/games (relative)
+│       ├── mock/MockGameAdapter.js   in-memory double of game-service (tests and demo mode)
 │       ├── local/                    LocalRoomAdapter, LocalHistoryAdapter, SessionPlayerAdapter, storageMap
-│       ├── serviceError.js           error con el código de estado (400, 404, 409, 422, 503)
+│       ├── serviceError.js           error with the status code (400, 404, 409, 422, 503)
 │       └── adapters.test.js
-└── ui/                               adaptador de entrada: componentes y páginas React
+└── ui/                               input adapter: React components and pages
     ├── App.jsx, servicesContext.js
     ├── hooks/                        useHashRoute, usePolling, useTheme, toastContext
     ├── components/                   Board, PlayerCard, MoveList, StatusBanner, ConfirmButton, Header, ToastProvider
     ├── pages/                        Welcome, Home, Room, Game, History, Replay
-    └── styles/global.css             tokens de diseño (variables CSS) y estilos
+    └── styles/global.css             design tokens (CSS variables) and styles
 ```
 
-Las dependencias van en un solo sentido:
+Dependencies go in one direction only:
 
-| Carpeta | Puede importar |
+| Folder | Can import |
 |---|---|
-| `architecture/domain` | nada |
-| `architecture/application` | `domain` y `ports` |
+| `architecture/domain` | nothing |
+| `architecture/application` | `domain` and `ports` |
 | `infrastructure/adapters` | `architecture` |
-| `ui` | `architecture` (dominio para pintar; los casos de uso le llegan por `servicesContext`) |
-| `main.jsx` | todo: es el único que crea adaptadores |
+| `ui` | `architecture` (domain to draw; the use cases reach it through `servicesContext`) |
+| `main.jsx` | everything: it is the only one that creates adapters |
 
-- La interfaz nunca construye peticiones de red: llama a los casos de uso, que hablan con los puertos.
-- El adaptador de comunicación se sustituye por un doble sin tocar nada más: con `VITE_USE_MOCK=true` se usa `MockGameAdapter`, y los tests usan los mismos dobles.
+- The UI never builds network requests: it calls the use cases, which talk to the ports.
+- The communication adapter can be replaced by a double without touching anything else: with `VITE_USE_MOCK=true` the `MockGameAdapter` is used, and the tests use the same doubles.
 
-### Servicios que aún no existen
+### Services that do not exist yet
 
-`room-service`, `user-service` y `history-service` todavía no están hechos. Mientras tanto, sus puertos tienen adaptadores locales:
+`room-service`, `user-service` and `history-service` are not built yet. Meanwhile, their ports have local adapters:
 
-| Puerto | Adaptador actual | Comportamiento |
+| Port | Current adapter | Behaviour |
 |---|---|---|
-| `RoomServicePort` | `LocalRoomAdapter` | Las salas se guardan en `localStorage`, que comparten todas las pestañas del navegador. Al unirse el rival, crea la partida en game-service (anfitrión con blancas), igual que hará room-service |
-| `PlayerIdentityPort` | `SessionPlayerAdapter` | Nombre e id en `sessionStorage`, así que **cada pestaña es un jugador distinto** |
-| `HistoryPort` | `LocalHistoryAdapter` | Guarda las partidas terminadas que ha visto este navegador |
+| `RoomServicePort` | `LocalRoomAdapter` | Rooms are stored in `localStorage`, which all browser tabs share. When the rival joins, it creates the game in game-service (host plays white), just as room-service will |
+| `PlayerIdentityPort` | `SessionPlayerAdapter` | Name and id in `sessionStorage`, so **each tab is a different player** |
+| `HistoryPort` | `LocalHistoryAdapter` | Stores the finished games this browser has seen |
 
-Cuando existan esos servicios, basta con escribir sus adaptadores HTTP en `src/infrastructure/adapters/http/` y cambiarlos en `main.jsx`: ni los casos de uso ni la interfaz se tocan.
+When those services exist, it is enough to write their HTTP adapters in `src/infrastructure/adapters/http/` and swap them in `main.jsx`: neither the use cases nor the UI change.
 
-La partida se actualiza consultando `GET /api/games/{id}` cada segundo (polling), hasta que exista `realtime-service` con WebSocket.
+The game is refreshed by calling `GET /api/games/{id}` every second (polling), until `realtime-service` exists with WebSocket.
 
-## Ejecución
+## Running
 
-Requisitos: Node.js 20 o superior.
+Requirements: Node.js 20 or later.
 
 ```bash
 npm install
-cp .env.example .env        # opcional
+cp .env.example .env        # optional
 ```
 
-**Con el backend.** Arranca primero `backend/game-service` (por defecto en el puerto 8080) y después:
+**With the backend.** Start `backend/game-service` first (port 8080 by default) and then:
 
 ```bash
 npm run dev                 # http://localhost:5173
 ```
 
-Vite redirige `/api` a `VITE_API_TARGET`, así que no hay problemas de CORS. En producción esa redirección la hace nginx.
+Vite forwards `/api` to `VITE_API_TARGET`, so there are no CORS problems. In production nginx does that forwarding.
 
-**Sin backend (modo demo).** Las partidas se simulan en el navegador y no se validan las reglas del ajedrez:
+**Without the backend (demo mode).** Games are simulated in the browser and chess rules are not checked:
 
 ```bash
 VITE_USE_MOCK=true npm run dev            # bash
 $env:VITE_USE_MOCK="true"; npm run dev    # PowerShell
 ```
 
-### Simular dos jugadores
+### Simulating two players
 
-1. Abre `http://localhost:5173`, escribe un nombre y pulsa **Crear sala nueva**. Verás el código.
-2. Abre **otra pestaña** con la misma dirección, escribe otro nombre y únete con el código, o pulsa *Unirse* en la lista de salas abiertas.
-3. La primera pestaña juega con blancas y la segunda con negras, con el tablero girado. Para mover, pulsa una pieza tuya y luego la casilla de destino.
+1. Open `http://localhost:5173`, type a name and click **Crear sala nueva** (create a new room). You will see the code.
+2. Open **another tab** with the same address, type another name and join with the code, or click *Unirse* (join) in the list of open rooms.
+3. The first tab plays white and the second plays black, with the board flipped. To move, click one of your pieces and then the destination square.
 
-## Variables de entorno
+## Environment variables
 
-| Variable | Por defecto | Uso |
+| Variable | Default | Use |
 |---|---|---|
-| `VITE_API_TARGET` | `http://localhost:8080` | Destino del proxy de `/api` en desarrollo |
-| `VITE_USE_MOCK` | `false` | `true` usa el doble en memoria en lugar de game-service |
+| `VITE_API_TARGET` | `http://localhost:8080` | Target of the `/api` proxy in development |
+| `VITE_USE_MOCK` | `false` | `true` uses the in-memory double instead of game-service |
 
 ## Scripts
 
-| Comando | Qué hace |
+| Command | What it does |
 |---|---|
-| `npm run dev` | Servidor de desarrollo |
-| `npm test` | Tests de Vitest: dominio, adaptadores y casos de uso con dobles |
+| `npm run dev` | Development server |
+| `npm test` | Vitest tests: domain, adapters and use cases with doubles |
 | `npm run lint` | ESLint |
-| `npm run build` | Compila en `dist/` |
+| `npm run build` | Builds into `dist/` |
 
 ## Docker
 
@@ -128,13 +128,13 @@ docker build -t chess-frontend .
 docker run -p 3000:80 chess-frontend
 ```
 
-La imagen compila con Node y sirve `dist/` con nginx, con *fallback* a `index.html`.
+The image builds with Node and serves `dist/` with nginx, falling back to `index.html`.
 
-## Diseño
+## Design
 
-- **Paleta:** tinta oscura con acento champán, y tablero marfil y verde salvia. Todo está definido como variables CSS en `global.css`, con un tema claro alternativo que respeta `prefers-color-scheme`.
-- **Tipografía:** Inter, con las fuentes del sistema como respaldo.
-- **Piezas:** glifos Unicode en su variante de texto, con contorno y sombra.
-- **Tablero:** se gira cuando juegas con negras. Marca la casilla seleccionada y el último movimiento, y muestra las coordenadas en los bordes.
-- **Accesibilidad:** cada casilla es un botón con su nombre y su pieza, el foco es visible y se respeta `prefers-reduced-motion`.
-- **Sin diálogos del navegador:** la confirmación para rendirse aparece dentro de la página.
+- **Palette:** dark ink with a champagne accent, and an ivory and sage green board. Everything is defined as CSS variables in `global.css`, with an alternative light theme that respects `prefers-color-scheme`.
+- **Typography:** Inter, with system fonts as fallback.
+- **Pieces:** Unicode glyphs in their text variant, with outline and shadow.
+- **Board:** it flips when you play black. It highlights the selected square and the last move, and shows the coordinates on the edges.
+- **Accessibility:** each square is a button with its name and piece, focus is visible and `prefers-reduced-motion` is respected.
+- **No browser dialogs:** the confirmation to resign appears inside the page.

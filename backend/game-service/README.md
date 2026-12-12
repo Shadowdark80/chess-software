@@ -1,18 +1,18 @@
 # game-service
 
-Microservicio con la **lógica del juego** de `chess-software`: crea partidas entre dos jugadores, valida y registra movimientos, controla turnos, detecta jaque mate y tablas por ahogado, permite rendirse y avisa a `history-service` cuando una partida termina.
+Microservice with the **game logic** of `chess-software`: it creates games between two players, validates and records moves, controls turns, detects checkmate and stalemate, lets a player resign and notifies `history-service` when a game ends.
 
-No gestiona salas ni usuarios. `room-service` lo llama cuando el rival se une a una sala, y los usuarios viven en `user-service`. De los jugadores, este servicio solo guarda el id y el nombre que le llegan.
+It does not manage rooms or users. `room-service` calls it when the rival joins a room, and users live in `user-service`. From the players, this service only stores the id and name it receives.
 
-## Arquitectura hexagonal
+## Hexagonal architecture
 
 ```
 software.ulpgc.chess.game
-├── Main                              composición: elige adaptadores según el entorno y arranca
-├── architecture                      solo Java estándar, no conoce infrastructure
+├── Main                              composition: picks adapters from the environment and starts
+├── architecture                      standard Java only, does not know infrastructure
 │   ├── model                         Game, Board, BoardFactory, Move, Piece, Player, Coordinates,
 │   │                                 File, Rank, PieceColor, PieceType, GameStatus, GameResult
-│   ├── domain                        GameUseCase (caso de uso), MoveValidator, GameReferee,
+│   ├── domain                        GameUseCase (use case), MoveValidator, GameReferee,
 │   │                                 KingSafety, PieceMovements, PawnMovement, MovementRule
 │   ├── ports
 │   │   ├── in                        GameService
@@ -26,25 +26,25 @@ software.ulpgc.chess.game
     └── history                       HttpGameFinishedPublisher, LoggingGameFinishedPublisher
 ```
 
-- Las dependencias van de `infrastructure` a `architecture`, nunca al revés.
-- `GameUseCase` solo conoce los puertos, así que cualquier adaptador se sustituye por un doble de prueba. Los tests usan `InMemoryGameRepository` y un publicador que es una lambda.
-- **Strategy y OCP:** cada tipo de pieza tiene su `MovementRule` en un `Map<PieceType, MovementRule>`. Añadir una regla no obliga a tocar un `switch`.
-- **Inmutabilidad:** `Game` y `Board` son records. Cada movimiento devuelve una partida nueva.
+- Dependencies go from `infrastructure` to `architecture`, never the other way round.
+- `GameUseCase` only knows the ports, so any adapter can be replaced by a test double. The tests use `InMemoryGameRepository` and a publisher that is a lambda.
+- **Strategy and OCP:** each piece type has its `MovementRule` in a `Map<PieceType, MovementRule>`. Adding a rule does not require touching a `switch`.
+- **Immutability:** `Game` and `Board` are records. Each move returns a new game.
 
-## Contrato HTTP
+## HTTP contract
 
-Todas las rutas aceptan y devuelven JSON. nginx redirige `/api/games` a este servicio sin reescribir la ruta.
+All routes accept and return JSON. nginx forwards `/api/games` to this service without rewriting the path.
 
-| Método | Ruta | Cuerpo | Respuesta |
+| Method | Route | Body | Response |
 |---|---|---|---|
-| POST | `/api/games` | `{"whitePlayer":{"id":"u1","name":"Ana"},"blackPlayer":{"id":"u2","name":"Bob"}}` | 201 + partida |
-| GET | `/api/games/{id}` | | 200 + partida |
-| GET | `/api/games/{id}/moves` | | 200 + lista de movimientos |
-| POST | `/api/games/{id}/moves` | `{"playerId":"u1","from":"e2","to":"e4"}` | 200 + partida |
-| POST | `/api/games/{id}/resign` | `{"playerId":"u1"}` | 200 + partida terminada |
+| POST | `/api/games` | `{"whitePlayer":{"id":"u1","name":"Ana"},"blackPlayer":{"id":"u2","name":"Bob"}}` | 201 + game |
+| GET | `/api/games/{id}` | | 200 + game |
+| GET | `/api/games/{id}/moves` | | 200 + list of moves |
+| POST | `/api/games/{id}/moves` | `{"playerId":"u1","from":"e2","to":"e4"}` | 200 + game |
+| POST | `/api/games/{id}/resign` | `{"playerId":"u1"}` | 200 + finished game |
 | GET | `/health` | | 200 `{"status":"UP"}` |
 
-Ejemplo de partida (`board` incluye todas las casillas ocupadas; aquí se recorta):
+Example of a game (`board` includes every occupied square; it is shortened here):
 
 ```json
 {
@@ -64,97 +64,97 @@ Ejemplo de partida (`board` incluye todas las casillas ocupadas; aquí se recort
 }
 ```
 
-- `status` vale `IN_PROGRESS` o `FINISHED`.
-- `result` solo aparece cuando la partida ha terminado.
-- `outcome` vale `WHITE_WINS`, `BLACK_WINS` o `DRAW`.
-- `reason` vale `CHECKMATE`, `STALEMATE` o `RESIGNATION`.
+- `status` is `IN_PROGRESS` or `FINISHED`.
+- `result` only appears when the game has finished.
+- `outcome` is `WHITE_WINS`, `BLACK_WINS` or `DRAW`.
+- `reason` is `CHECKMATE`, `STALEMATE` or `RESIGNATION`.
 
-### Errores
+### Errors
 
-Todos los errores devuelven `{"status": <código>, "message": "<motivo>"}`. Se traducen en un único sitio, `ErrorHandler`, mediante un mapa de tipo de excepción a código. Se usan las excepciones estándar de Java, sin clases propias:
+Every error returns `{"status": <code>, "message": "<reason>"}`. They are translated in a single place, `ErrorHandler`, through a map from exception type to code. Standard Java exceptions are used, with no custom classes:
 
-| Código | Cuándo | Excepción |
+| Code | When | Exception |
 |---|---|---|
-| 400 | Falta un campo, el cuerpo está vacío o el JSON está mal formado | `NullPointerException`, `JsonParseException` |
-| 404 | La partida no existe | `NoSuchElementException` |
-| 409 | No es tu turno, la partida ya terminó o el jugador no está en la partida | `IllegalStateException` |
-| 422 | Movimiento inválido, casilla inexistente o datos que incumplen las reglas (p. ej. un jugador contra sí mismo) | `IllegalArgumentException` |
-| 500 | Error inesperado, por ejemplo de base de datos | cualquier otra |
+| 400 | A field is missing, the body is empty or the JSON is malformed | `NullPointerException`, `JsonParseException` |
+| 404 | The game does not exist | `NoSuchElementException` |
+| 409 | It is not your turn, the game has already finished or the player is not in the game | `IllegalStateException` |
+| 422 | Invalid move, non-existent square or data that breaks the rules (e.g. a player against themselves) | `IllegalArgumentException` |
+| 500 | Unexpected error, for example from the database | any other |
 
-## Reglas implementadas y límites
+## Implemented rules and limits
 
-Las reglas se validan en este orden. Cada movimiento rechazado indica el motivo.
-1. En la casilla de origen hay una pieza del jugador que mueve, y es su turno.
-2. El destino no está ocupado por una pieza propia.
-3. El movimiento corresponde a la pieza:
-   - El peón avanza una casilla, o dos desde su fila inicial si el camino está libre, y captura en diagonal hacia delante.
-   - El caballo salta en L, y por tanto ignora las piezas intermedias.
-   - El alfil, la torre y la dama se mueven en sus direcciones y no pueden saltar piezas.
-   - El rey se mueve una casilla.
-4. El movimiento no deja al propio rey en jaque, lo que incluye las piezas clavadas.
+Rules are checked in this order. Every rejected move states the reason.
+1. The origin square holds a piece of the player who moves, and it is their turn.
+2. The destination is not occupied by one of their own pieces.
+3. The move matches the piece:
+   - The pawn advances one square, or two from its starting rank if the path is clear, and captures diagonally forward.
+   - The knight jumps in an L shape, so it ignores the pieces in between.
+   - The bishop, rook and queen move along their directions and cannot jump over pieces.
+   - The king moves one square.
+4. The move does not leave the player's own king in check, which includes pinned pieces.
 
-Tras cada movimiento:
-- Un peón que llega a la última fila se **promociona automáticamente a dama**.
-- Si el rival no tiene ningún movimiento legal, la partida termina: si está en jaque es **jaque mate** (gana quien movió) y si no, **ahogado** (tablas).
-- Rendirse (`/resign`) da la victoria al rival.
+After each move:
+- A pawn that reaches the last rank is **automatically promoted to a queen**.
+- If the opponent has no legal move, the game ends: if they are in check it is **checkmate** (the player who moved wins), otherwise **stalemate** (draw).
+- Resigning (`/resign`) gives the win to the opponent.
 
-**No implementado** (límites conocidos): enroque, captura al paso, elección de la pieza de promoción, tablas por triple repetición, regla de los 50 movimientos, tablas por acuerdo y reloj.
+**Not implemented** (known limits): castling, en passant, choosing the promotion piece, threefold repetition, the 50-move rule, draw by agreement and clocks.
 
-**Tiempo real:** el servicio no envía avisos. Hasta que exista `realtime-service`, el frontend consulta el estado con `GET /api/games/{id}` (polling).
+**Real time:** the service does not push notifications. Until `realtime-service` exists, the frontend checks the state with `GET /api/games/{id}` (polling).
 
-## Persistencia
+## Persistence
 
-Si existe `DB_URL`, se usa PostgreSQL con `JdbcGameRepository`. El esquema está en `src/main/resources/db/V1__create_games.sql` y se aplica al arrancar con `CREATE TABLE IF NOT EXISTS`.
+If `DB_URL` is set, PostgreSQL is used through `JdbcGameRepository`. The schema is in `src/main/resources/db/V1__create_games.sql` and is applied on start-up with `CREATE TABLE IF NOT EXISTS`.
 
-| Tabla | Columnas |
+| Table | Columns |
 |---|---|
 | `games` | `id`, `white_id`, `white_name`, `black_id`, `black_name`, `status`, `outcome`, `end_reason`, `created_at`, `updated_at` |
-| `moves` | `game_id` (FK a `games`, borrado en cascada), `ply` (número de movimiento), `from_square`, `to_square` |
+| `moves` | `game_id` (FK to `games`, cascade delete), `ply` (move number), `from_square`, `to_square` |
 
-El tablero no se guarda. Se reconstruye **reproduciendo los movimientos** sobre el tablero inicial, así que solo hay una fuente de verdad. Como el estado vive en la base de datos y no en memoria, se pueden levantar varias réplicas del servicio detrás de nginx.
+The board is not stored. It is rebuilt by **replaying the moves** on the initial board, so there is a single source of truth. Since the state lives in the database and not in memory, several replicas of the service can run behind nginx.
 
-Si `DB_URL` no está definida, el servicio usa `InMemoryGameRepository`. Sirve para desarrollo, pero las partidas se pierden al reiniciar.
+If `DB_URL` is not set, the service uses `InMemoryGameRepository`. It is useful for development, but games are lost on restart.
 
-## Configuración (variables de entorno)
+## Configuration (environment variables)
 
-| Variable | Por defecto | Uso |
+| Variable | Default | Use |
 |---|---|---|
-| `PORT` | `8080` | Puerto HTTP |
-| `DB_URL` | (vacía: memoria) | p. ej. `jdbc:postgresql://game-db:5432/games` |
-| `DB_USER` / `DB_PASSWORD` | vacías | Credenciales de la base de datos. Nunca van en el código |
-| `HISTORY_SERVICE_URL` | (vacía: solo log) | p. ej. `http://history-service:8080`. Al terminar una partida se hace `POST {url}/api/history/games` con el JSON de la partida |
+| `PORT` | `8080` | HTTP port |
+| `DB_URL` | (empty: in memory) | e.g. `jdbc:postgresql://game-db:5432/games` |
+| `DB_USER` / `DB_PASSWORD` | empty | Database credentials. They never go in the code |
+| `HISTORY_SERVICE_URL` | (empty: log only) | e.g. `http://history-service:8080`. When a game ends, `POST {url}/api/history/games` is sent with the game's JSON |
 
-Si `history-service` no responde, el error se registra en el log y la partida sigue adelante. El envío es asíncrono.
+If `history-service` does not answer, the error is logged and the game carries on. Sending is asynchronous.
 
-## Ejecución
+## Running
 
-Requisitos: JDK 26 y Maven 3.9.
+Requirements: JDK 26 and Maven 3.9.
 
 ```bash
-mvn test                                   # tests + informe de cobertura en target/site/jacoco
-mvn package -DskipTests                    # genera target/game-service.jar
-java -jar target/game-service.jar          # en memoria, puerto 8080
+mvn test                                   # tests + coverage report in target/site/jacoco
+mvn package -DskipTests                    # builds target/game-service.jar
+java -jar target/game-service.jar          # in memory, port 8080
 ```
 
-Con Docker (multi-stage: Maven + JDK 26 para compilar, JRE 26 Alpine para ejecutar):
+With Docker (multi-stage: Maven + JDK 26 to build, JRE 26 Alpine to run):
 
 ```bash
 docker build -t game-service .
 docker run -p 8080:8080 -e DB_URL=jdbc:postgresql://host:5432/games -e DB_USER=... -e DB_PASSWORD=... game-service
 ```
 
-En el despliegue completo lo levantará el `docker-compose.yml` de la raíz, junto con su base de datos `game-db`, detrás de nginx.
+In the full deployment, the root `docker-compose.yml` starts it together with its `game-db` database, behind nginx.
 
-## Verificación
+## Verification
 
-Hay 84 tests JUnit 5 en `src/test/java`, con la misma estructura de paquetes que el código:
-- Modelo y reglas de cada pieza, con casos legales e ilegales, bloqueo, capturas, promoción, jaque, pieza clavada, mate del pastor (fool's mate) y ahogado.
-- El caso de uso con dobles en memoria. Se comprueba que el publicador se llama una sola vez al terminar.
-- El mapeo de DTOs.
-- La API HTTP de extremo a extremo en un puerto aleatorio, con todas las rutas y todos los códigos de error.
-- El adaptador JDBC contra H2 en modo PostgreSQL (solo en tests). Incluye la persistencia tras un reinicio.
-- El publicador HTTP contra un servidor falso.
+There are 84 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
+- Model and the rules of each piece, with legal and illegal cases, blocking, captures, promotion, check, pinned pieces, fool's mate and stalemate.
+- The use case with in-memory doubles. It checks that the publisher is called only once when a game ends.
+- DTO mapping.
+- The HTTP API end to end on a random port, with every route and every error code.
+- The JDBC adapter against H2 in PostgreSQL mode (tests only), including persistence after a restart.
+- The HTTP publisher against a fake server.
 
-Resultados:
-- Cobertura con JaCoCo: 96 % de líneas y 98 % de ramas. Solo `Main` queda fuera.
-- Complejidad ciclomática máxima por método, medida con PMD: 3.
+Results:
+- JaCoCo coverage: 96 % of lines and 98 % of branches. Only `Main` is left out.
+- Highest cyclomatic complexity per method, measured with PMD: 3.
