@@ -1,0 +1,101 @@
+import { useState } from 'react'
+import Board from '../components/Board.jsx'
+import PlayerCard from '../components/PlayerCard.jsx'
+import MoveList from '../components/MoveList.jsx'
+import StatusBanner from '../components/StatusBanner.jsx'
+import ConfirmButton from '../components/ConfirmButton.jsx'
+import { useServices } from '../servicesContext.js'
+import { useToast } from '../hooks/toastContext.js'
+import { navigate } from '../hooks/useHashRoute.js'
+import { usePolling } from '../hooks/usePolling.js'
+import { capturedPieces, parseBoard } from '../../architecture/domain/board.js'
+import { opposite } from '../../architecture/domain/notation.js'
+import { describeStatus } from '../../architecture/domain/status.js'
+
+/** A live game: polls game-service every second and sends the player's moves. */
+export default function GamePage({ route, player }) {
+  const { games } = useServices()
+  const toast = useToast()
+  const [game, setGame] = useState(null)
+
+  usePolling(() => games.load(route.gameId).then(setGame).catch((error) => {
+    if (error.status !== 404) return
+    toast(error)
+    navigate('/')
+  }), 1000, game?.status !== 'FINISHED')
+
+  if (!game) return <div className="loading" role="status"><span className="pulse" />Cargando partida…</div>
+  return <LiveGame game={game} player={player} onChange={setGame} games={games} toast={toast} />
+}
+
+function LiveGame({ game, player, onChange, games, toast }) {
+  const [selected, setSelected] = useState(null)
+  const [pending, setPending] = useState(false)
+  const myColor = games.colorOf(game, player)
+  const board = parseBoard(game.board)
+  const captured = capturedPieces(board)
+  const myTurn = games.isMyTurn(game, myColor) && !pending
+  const bottomColor = myColor ?? 'WHITE'
+  const playerOf = (color) => (color === 'WHITE' ? game.whitePlayer : game.blackPlayer)
+
+  const send = (action) => {
+    setPending(true)
+    action().then(onChange).catch(toast).finally(() => {
+      setPending(false)
+      setSelected(null)
+    })
+  }
+
+  const onSquare = (square) => {
+    if (!myTurn) return
+    if (board[square]?.color === myColor) return setSelected(square === selected ? null : square)
+    if (selected) send(() => games.move(game.id, player, selected, square))
+  }
+
+  const card = (color) => (
+    <PlayerCard player={playerOf(color)} color={color} isMe={color === myColor}
+      active={game.status === 'IN_PROGRESS' && game.turn === color} captured={captured[opposite(color)]} />
+  )
+
+  return (
+    <section className="game">
+      <div className="game__board">
+        {card(opposite(bottomColor))}
+        <Board board={board} orientation={bottomColor} selected={selected} lastMove={game.moves.at(-1)} onSquare={onSquare} interactive={myTurn}>
+          {game.result && <ResultOverlay game={game} status={describeStatus(game, myColor)} />}
+        </Board>
+        {card(bottomColor)}
+      </div>
+
+      <aside className="game__side">
+        <StatusBanner status={describeStatus(game, myColor)} />
+        <div className="card card--tight">
+          <div className="section-title"><h2>Movimientos</h2><span className="muted">{game.moves.length}</span></div>
+          <MoveList moves={game.moves} />
+        </div>
+        <div className="game__actions">
+          {myColor && game.status === 'IN_PROGRESS' && (
+            <ConfirmButton label="Rendirse" question="¿Seguro que quieres rendirte?" confirmLabel="Sí, me rindo"
+              disabled={pending} onConfirm={() => send(() => games.resign(game.id, player))} />
+          )}
+          <a className="button button--quiet" href="#/">Salir al inicio</a>
+        </div>
+      </aside>
+    </section>
+  )
+}
+
+function ResultOverlay({ game, status }) {
+  return (
+    <div className={`result result--${status.tone}`} role="dialog" aria-label={status.title}>
+      <div className="result__panel">
+        <strong className="result__title">{status.title}</strong>
+        <span className="result__detail">{status.detail}</span>
+        <div className="result__actions">
+          <a className="button button--primary" href={`#/replay/${game.id}`}>Ver repetición</a>
+          <a className="button button--secondary" href="#/">Nueva partida</a>
+        </div>
+      </div>
+    </div>
+  )
+}
