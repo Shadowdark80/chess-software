@@ -1,0 +1,68 @@
+# Levanta todo el sistema:  docker compose up --build  ->  http://localhost
+# Antes, copia .env.example a .env (las credenciales no se suben al repositorio).
+name: chess-software
+
+services:
+  # Única puerta de entrada: redirige las rutas y reparte la carga entre réplicas.
+  # Es el único servicio que publica un puerto en el ordenador.
+  nginx:
+    image: nginx:stable-alpine
+    ports:
+      - "${NGINX_PORT:-80}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      frontend:
+        condition: service_started
+      game-service:
+        condition: service_healthy
+    networks: [chess]
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    networks: [chess]
+    restart: unless-stopped
+
+  game-service:
+    build: ./backend/game-service
+    environment:
+      PORT: 8080
+      DB_URL: jdbc:postgresql://game-db:5432/${POSTGRES_DB:?Copia .env.example a .env}
+      DB_USER: ${POSTGRES_USER:?Copia .env.example a .env}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Copia .env.example a .env}
+      HISTORY_SERVICE_URL: ${HISTORY_SERVICE_URL:-}
+    depends_on:
+      game-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    networks: [chess]
+    restart: unless-stopped
+
+  # Base de datos propia de game-service (una por microservicio).
+  game-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Copia .env.example a .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Copia .env.example a .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copia .env.example a .env}
+    volumes:
+      - game-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [chess]
+    restart: unless-stopped
+
+networks:
+  chess:
+
+volumes:
+  game-db-data:
