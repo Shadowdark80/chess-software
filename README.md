@@ -6,12 +6,41 @@ A system of rooms to play chess between two people: project for Software Enginee
 |---|---|---|
 | Frontend (React + Vite) | `frontend/` | [frontend/README.md](frontend/README.md) |
 | game-service: game logic (Java 26 + Javalin + PostgreSQL) | `backend/game-service/` | [backend/game-service/README.md](backend/game-service/README.md) |
+| player-service: player profiles (Java 26 + Javalin + PostgreSQL) | `backend/player-service/` | [backend/player-service/README.md](backend/player-service/README.md) |
 | Gateway and load balancing | `nginx/nginx.conf` | this README |
 
 ```
 browser ──► nginx :80 ──┬─► frontend (nginx serving the static files)
-                        └─► /api/games ─► game-service (N replicas) ─► game-db (PostgreSQL)
+                        ├─► /api/games ───► game-service (N replicas) ─► game-db (PostgreSQL)
+                        └─► /api/players ─► player-service ────────────► player-db (PostgreSQL)
 ```
+
+## Microservices
+
+Each microservice has one responsibility and its own database; they only share data through their APIs. The split follows the example given in class, adapted to the project statement:
+
+| Module | Responsibility | Database | nginx route | Class example | Status |
+|---|---|---|---|---|---|
+| `game-service` | Game rules: moves, turns, check, checkmate, stalemate, resignation | `game-db` | `/api/games` | game-service | Done (v1.0.0) |
+| `player-service` | Public player profile: unique username (no passwords) | `player-db` | `/api/players` | player-service | Done |
+| `authentication-service` | Credentials, login and tokens | `auth-db` | `/api/auth` | authentication-service | Pending |
+| `room-service` | Putting players in touch: rooms with a shareable code | `room-db` | `/api/rooms` | ≈ matches-service (matchmaking) | Pending (rooms live in the browser for now) |
+| `history-service` | Persistent record of finished games and replay | `history-db` | `/api/history` | ≈ register-service (game records) | Pending (history lives in the browser for now) |
+| `realtime-service` | WebSocket notifications (optional) | none | `/ws` | — | Optional, later |
+
+`room-service` keeps the name of what the statement asks for ("rooms", "codes", "connect two users"), and `history-service` the name of its data ("game history"); the table shows their equivalent in the class example.
+
+## API overview
+
+| Service | Method and route | Purpose |
+|---|---|---|
+| game-service | `POST /api/games` | Create a game with both players |
+| game-service | `GET /api/games/{id}`, `GET /api/games/{id}/moves` | Game state and moves |
+| game-service | `POST /api/games/{id}/moves`, `POST /api/games/{id}/resign` | Play a move, resign |
+| player-service | `POST /api/players` | Register a player (`{"username":"Ana"}`) |
+| player-service | `GET /api/players/{id}`, `GET /api/players?username=ana` | Find a player |
+
+Every error returns `{"status": <code>, "message": "<reason>"}`. The full contract of each service is in its own README.
 
 ## Running with Docker
 
@@ -33,10 +62,12 @@ Open **http://localhost**. To play against yourself, open a second tab: each tab
 
 | Service | What it is | Port on your computer |
 |---|---|---|
-| `nginx` | Single entry point: `/` goes to the frontend and `/api/games` to game-service | `NGINX_PORT` (80) |
+| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service and `/api/players` to player-service | `NGINX_PORT` (80) |
 | `frontend` | The built React application | none (internal network only) |
 | `game-service` | Games microservice | none |
 | `game-db` | game-service's own PostgreSQL, with the `game-db-data` volume | none |
+| `player-service` | Players microservice | none |
+| `player-db` | player-service's own PostgreSQL, with the `player-db-data` volume | none |
 
 Only nginx publishes a port. Everything else talks over the internal `chess` network, using each service name as host.
 
@@ -79,6 +110,7 @@ After changing the code, run `docker compose up --build -d` again.
 |---|---|---|
 | `NGINX_PORT` | `80` | Port of your computer where the application opens. Change it if 80 is taken |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `games` / `chess` / … | game-service database |
+| `PLAYER_DB_NAME` / `PLAYER_DB_USER` / `PLAYER_DB_PASSWORD` | `players` / `chess` / … | player-service database |
 | `HISTORY_SERVICE_URL` | empty | Will be filled in when history-service exists |
 
 The `.env` file is in `.gitignore`: credentials are never pushed to the repository.
