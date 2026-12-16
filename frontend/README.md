@@ -61,9 +61,9 @@ Dependencies go in one direction only:
 - The UI never builds network requests: it calls the use cases, which talk to the ports.
 - The communication adapter can be replaced by a double without touching anything else: with `VITE_USE_MOCK=true` the `MockGameAdapter` is used, and the tests use the same doubles.
 
-### Services that do not exist yet
+### Services not connected yet
 
-`room-service`, `user-service` and `history-service` are not built yet. Meanwhile, their ports have local adapters:
+`player-service` is already built, but the frontend does not use it yet; `room-service` and `history-service` are still pending. Meanwhile, their ports have local adapters:
 
 | Port | Current adapter | Behaviour |
 |---|---|---|
@@ -71,7 +71,7 @@ Dependencies go in one direction only:
 | `PlayerIdentityPort` | `SessionPlayerAdapter` | Name and id in `sessionStorage`, so **each tab is a different player** |
 | `HistoryPort` | `LocalHistoryAdapter` | Stores the finished games this browser has seen |
 
-When those services exist, it is enough to write their HTTP adapters in `src/infrastructure/adapters/http/` and swap them in `main.jsx`: neither the use cases nor the UI change.
+To connect each service, it is enough to write its HTTP adapter in `src/infrastructure/adapters/http/` and swap it in `main.jsx`.
 
 The game is refreshed by calling `GET /api/games/{id}` every second (polling), until `realtime-service` exists with WebSocket.
 
