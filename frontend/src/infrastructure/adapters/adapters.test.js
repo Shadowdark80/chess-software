@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createGameHttpAdapter } from './http/GameHttpAdapter.js'
+import { createPlayerHttpAdapter } from './http/PlayerHttpAdapter.js'
 import { createMockGameAdapter } from './mock/MockGameAdapter.js'
 import { createLocalRoomAdapter } from './local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from './local/LocalHistoryAdapter.js'
 import { createSessionPlayerAdapter } from './local/SessionPlayerAdapter.js'
+import { createPlayerSession } from './local/playerSession.js'
 import { createMemoryStorage, createStorageMap } from './local/storageMap.js'
 
 const ana = { id: 'a', name: 'Ana' }
@@ -36,9 +38,51 @@ describe('GameHttpAdapter', () => {
     await expect(games.get('g1')).rejects.toMatchObject({ status: 503 })
   })
 
+  it('reports a service that is down behind the gateway', async () => {
+    const games = createGameHttpAdapter('/api/games', async () => response(502, {}))
+    await expect(games.get('g1')).rejects.toMatchObject({ status: 503, message: expect.stringContaining('game-service') })
+  })
+
   it('survives error responses without a JSON body', async () => {
     const games = createGameHttpAdapter('/api/games', async () => ({ ok: false, status: 500, json: async () => { throw new Error('no json') } }))
     await expect(games.get('g1')).rejects.toMatchObject({ status: 500, message: 'Error 500' })
+  })
+})
+
+describe('PlayerHttpAdapter', () => {
+  const stored = { id: 'uuid-1', username: 'Ana', createdAt: '2026-12-16T19:00:00Z' }
+  const setup = (...responses) => {
+    const fetchFn = vi.fn()
+    responses.forEach((next) => fetchFn.mockResolvedValueOnce(next))
+    return { fetchFn, identity: createPlayerHttpAdapter(createPlayerSession(createMemoryStorage()), '/api/players', fetchFn) }
+  }
+
+  it('registers a new username and remembers the player of the service', async () => {
+    const { fetchFn, identity } = setup(response(201, stored))
+    expect(await identity.enter('Ana')).toEqual({ id: 'uuid-1', name: 'Ana' })
+    expect(fetchFn.mock.calls.map(([url, options]) => [url, options.method, options.body])).toEqual([
+      ['/api/players', 'POST', JSON.stringify({ username: 'Ana' })],
+    ])
+    expect(identity.current()).toEqual({ id: 'uuid-1', name: 'Ana' })
+    identity.forget()
+    expect(identity.current()).toBeNull()
+  })
+
+  it('recovers the player when the username is already registered', async () => {
+    const { fetchFn, identity } = setup(response(409, { status: 409, message: 'taken' }), response(200, stored))
+    expect(await identity.enter('ANA')).toEqual({ id: 'uuid-1', name: 'Ana' })
+    expect(fetchFn.mock.calls[1]).toEqual(['/api/players?username=ANA', { method: 'GET' }])
+  })
+
+  it('reports other errors without remembering anybody', async () => {
+    const { identity } = setup(response(400, { status: 400, message: 'Invalid username' }))
+    await expect(identity.enter('x')).rejects.toMatchObject({ status: 400, message: 'Invalid username' })
+    expect(identity.current()).toBeNull()
+  })
+
+  it('names the service that is down', async () => {
+    const identity = createPlayerHttpAdapter(createPlayerSession(createMemoryStorage()), '/api/players', async () => { throw new TypeError('Failed to fetch') })
+    await expect(identity.enter('Ana')).rejects.toMatchObject({ status: 503, message: expect.stringContaining('player-service') })
   })
 })
 
@@ -132,10 +176,10 @@ describe('LocalHistoryAdapter and SessionPlayerAdapter', () => {
     await expect(history.get('none')).rejects.toMatchObject({ status: 404 })
   })
 
-  it('remembers the player of the tab', () => {
-    const identity = createSessionPlayerAdapter(createMemoryStorage(), () => 'p1')
+  it('remembers the player of the tab', async () => {
+    const identity = createSessionPlayerAdapter(createPlayerSession(createMemoryStorage()), () => 'p1')
     expect(identity.current()).toBeNull()
-    expect(identity.register('Ana')).toEqual({ id: 'p1', name: 'Ana' })
+    expect(await identity.enter('Ana')).toEqual({ id: 'p1', name: 'Ana' })
     expect(identity.current()).toEqual({ id: 'p1', name: 'Ana' })
     identity.forget()
     expect(identity.current()).toBeNull()

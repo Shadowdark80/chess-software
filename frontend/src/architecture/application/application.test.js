@@ -3,6 +3,7 @@ import { createMockGameAdapter } from '../../infrastructure/adapters/mock/MockGa
 import { createLocalRoomAdapter } from '../../infrastructure/adapters/local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from '../../infrastructure/adapters/local/LocalHistoryAdapter.js'
 import { createSessionPlayerAdapter } from '../../infrastructure/adapters/local/SessionPlayerAdapter.js'
+import { createPlayerSession } from '../../infrastructure/adapters/local/playerSession.js'
 import { createMemoryStorage } from '../../infrastructure/adapters/local/storageMap.js'
 import { createPlayerUseCases } from './playerUseCases.js'
 import { createRoomUseCases } from './roomUseCases.js'
@@ -23,18 +24,21 @@ beforeEach(() => {
 })
 
 describe('players', () => {
-  it('enters with a trimmed name and can leave', () => {
-    const players = createPlayerUseCases(createSessionPlayerAdapter(createMemoryStorage(), () => 'p1'))
-    expect(players.enter('  Ana  ')).toEqual({ id: 'p1', name: 'Ana' })
+  const createPlayers = () =>
+    createPlayerUseCases(createSessionPlayerAdapter(createPlayerSession(createMemoryStorage()), () => 'p1'))
+
+  it('enters with a trimmed name and can leave', async () => {
+    const players = createPlayers()
+    expect(await players.enter('  Ana  ')).toEqual({ id: 'p1', name: 'Ana' })
     expect(players.current()).toEqual({ id: 'p1', name: 'Ana' })
     players.leave()
     expect(players.current()).toBeNull()
   })
 
-  it('rejects names that are too short', () => {
-    const players = createPlayerUseCases(createSessionPlayerAdapter(createMemoryStorage()))
-    expect(() => players.enter(' a ')).toThrow('al menos 2 letras')
-    expect(() => players.enter(undefined)).toThrow()
+  it.each([' ab ', 'José', 'Ana López', 'a'.repeat(21), '', undefined])('rejects the username %s', async (name) => {
+    const players = createPlayers()
+    await expect(players.enter(name)).rejects.toThrow('De 3 a 20 caracteres')
+    expect(players.current()).toBeNull()
   })
 })
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { applyMove, boardAfter, capturedPieces, initialBoard, isDarkSquare, parseBoard, squaresFor, toApiBoard } from './board.js'
 import { describePiece, glyphOf, movePairs, opposite, resultText, winnerOf } from './notation.js'
 import { describeStatus } from './status.js'
+import { isValidUsername } from './username.js'
 
 const game = (overrides = {}) => ({ status: 'IN_PROGRESS', turn: 'WHITE', moves: [], ...overrides })
 
@@ -87,6 +88,13 @@ describe('notation', () => {
     expect(resultText({ outcome: 'DRAW', reason: 'STALEMATE' })).toBe('Tablas por rey ahogado')
     expect(winnerOf({ outcome: 'WHITE_WINS' })).toBe('WHITE')
     expect(winnerOf({ outcome: 'DRAW' })).toBeNull()
+  })
+})
+
+describe('username', () => {
+  it('follows the same rule as player-service', () => {
+    expect(['Ana', 'bob_99', 'La-Dama', 'a'.repeat(20)].every(isValidUsername)).toBe(true)
+    expect(['ab', 'a'.repeat(21), 'José', 'Ana López', 'ana!', ''].some(isValidUsername)).toBe(false)
   })
 })
 
