@@ -58,7 +58,7 @@ cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 docker compose up --build -d
 ```
 
-Open **http://localhost**. To play against yourself, open a second tab: each tab is a different player.
+Open **http://localhost** and type a username: the frontend registers it in player-service, or recovers it if it already exists. To play against yourself, open a second tab with another username.
 
 | Service | What it is | Port on your computer |
 |---|---|---|
