@@ -1,17 +1,14 @@
-const KEY = 'chess.player'
+import { createPlayerSession } from './playerSession.js'
 
 /**
- * PlayerIdentityPort kept in sessionStorage: each browser tab is a different player.
+ * PlayerIdentityPort without player-service: the id is generated in the browser. Used by the tests
+ * and by the demo mode.
  * @returns {import('../../../architecture/ports/PlayerIdentityPort.js').PlayerIdentityPort}
  */
-export function createSessionPlayerAdapter(storage = sessionStorage, newId = () => crypto.randomUUID()) {
+export function createSessionPlayerAdapter(session = createPlayerSession(), newId = () => crypto.randomUUID()) {
   return {
-    current: () => JSON.parse(storage.getItem(KEY) ?? 'null'),
-    register: (name) => {
-      const player = { id: newId(), name }
-      storage.setItem(KEY, JSON.stringify(player))
-      return player
-    },
-    forget: () => storage.removeItem(KEY),
+    current: session.current,
+    enter: async (username) => session.save({ id: newId(), name: username }),
+    forget: session.forget,
   }
 }
