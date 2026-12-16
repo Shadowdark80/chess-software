@@ -4,6 +4,7 @@ import './ui/styles/global.css'
 import App from './ui/App.jsx'
 import { ServicesContext } from './ui/servicesContext.js'
 import { createGameHttpAdapter } from './infrastructure/adapters/http/GameHttpAdapter.js'
+import { createPlayerHttpAdapter } from './infrastructure/adapters/http/PlayerHttpAdapter.js'
 import { createMockGameAdapter } from './infrastructure/adapters/mock/MockGameAdapter.js'
 import { createLocalRoomAdapter } from './infrastructure/adapters/local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from './infrastructure/adapters/local/LocalHistoryAdapter.js'
@@ -19,11 +20,12 @@ const useMock = import.meta.env.VITE_USE_MOCK === 'true'
 const gameService = useMock
   ? createMockGameAdapter({ games: createStorageMap(localStorage, 'chess.mock-games') })
   : createGameHttpAdapter()
+const playerIdentity = useMock ? createSessionPlayerAdapter() : createPlayerHttpAdapter()
 const historyPort = createLocalHistoryAdapter()
 
 const services = {
   mode: useMock ? 'mock' : 'http',
-  players: createPlayerUseCases(createSessionPlayerAdapter()),
+  players: createPlayerUseCases(playerIdentity),
   rooms: createRoomUseCases(createLocalRoomAdapter(gameService)),
   games: createGameUseCases(gameService, historyPort),
   history: createHistoryUseCases(historyPort),
