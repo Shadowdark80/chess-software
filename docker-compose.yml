@@ -16,6 +16,8 @@ services:
         condition: service_started
       game-service:
         condition: service_healthy
+      player-service:
+        condition: service_healthy
     networks: [chess]
     restart: unless-stopped
 
@@ -61,8 +63,45 @@ services:
     networks: [chess]
     restart: unless-stopped
 
+  player-service:
+    build: ./backend/player-service
+    environment:
+      PORT: 8080
+      DB_URL: jdbc:postgresql://player-db:5432/${PLAYER_DB_NAME:?Copia .env.example a .env}
+      DB_USER: ${PLAYER_DB_USER:?Copia .env.example a .env}
+      DB_PASSWORD: ${PLAYER_DB_PASSWORD:?Copia .env.example a .env}
+    depends_on:
+      player-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    networks: [chess]
+    restart: unless-stopped
+
+  # Base de datos propia de player-service.
+  player-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${PLAYER_DB_NAME:?Copia .env.example a .env}
+      POSTGRES_USER: ${PLAYER_DB_USER:?Copia .env.example a .env}
+      POSTGRES_PASSWORD: ${PLAYER_DB_PASSWORD:?Copia .env.example a .env}
+    volumes:
+      - player-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [chess]
+    restart: unless-stopped
+
 networks:
   chess:
 
 volumes:
   game-db-data:
+  player-db-data:
