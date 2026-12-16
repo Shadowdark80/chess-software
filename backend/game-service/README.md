@@ -2,7 +2,7 @@
 
 Microservice with the **game logic** of `chess-software`: it creates games between two players, validates and records moves, controls turns, detects checkmate and stalemate, lets a player resign and notifies `history-service` when a game ends.
 
-It does not manage rooms or users. `room-service` calls it when the rival joins a room, and users live in `user-service`. From the players, this service only stores the id and name it receives.
+It does not manage rooms or player profiles. `room-service` calls it when the rival joins a room, and player profiles live in `player-service`. From the players, this service only stores the id and name it receives.
 
 ## Hexagonal architecture
 
