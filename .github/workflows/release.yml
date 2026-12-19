@@ -35,7 +35,7 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$NAME"
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker build --tag "$image:${GITHUB_REF_NAME#v}" --tag "$image:latest" \
+          docker build --network host --tag "$image:${GITHUB_REF_NAME#v}" --tag "$image:latest" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$FOLDER"
           docker push --all-tags "$image"
 
