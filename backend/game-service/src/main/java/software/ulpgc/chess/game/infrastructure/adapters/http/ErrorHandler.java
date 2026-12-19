@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import io.javalin.Javalin;
 import io.javalin.http.Context;
+import io.javalin.http.UnauthorizedResponse;
 import software.ulpgc.chess.game.architecture.dtos.ErrorResponse;
 
 import java.util.Map;
@@ -13,6 +14,8 @@ public class ErrorHandler {
     private static final Map<Class<? extends Exception>, Integer> STATUS_BY_ERROR = Map.of(
             NullPointerException.class, 400,
             JsonParseException.class, 400,
+            UnauthorizedResponse.class, 401,
+            SecurityException.class, 403,
             NoSuchElementException.class, 404,
             IllegalStateException.class, 409,
             IllegalArgumentException.class, 422);
@@ -25,6 +28,7 @@ public class ErrorHandler {
 
     public void register(Javalin app) {
         app.exception(Exception.class, this::handle);
+        app.exception(UnauthorizedResponse.class, this::handle);
     }
 
     static int statusOf(Exception error) {
