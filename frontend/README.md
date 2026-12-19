@@ -1,7 +1,7 @@
 # frontend · Gambito
 
 Web application of `chess-software`, built with React + Vite in JavaScript. With it you can:
-- Choose a username, registered in `player-service`.
+- Create an account or log in, through `authentication-service`.
 - Create a room or join one with a 5-letter code.
 - Play the game on an interactive board.
 - Resign.
@@ -22,28 +22,29 @@ src
 │   │   ├── notation.js               glyphs, names, move pairs, result text
 │   │   ├── status.js                 what the status banner says (your turn, you won…)
 │   │   ├── username.js               username rule, the same as in player-service
+│   │   ├── password.js               password rule, the same as in authentication-service
 │   │   └── domain.test.js
 │   ├── ports/                        contracts documented with JSDoc
 │   │   ├── GameServicePort.js        game-service: create, get, move, resign
 │   │   ├── RoomServicePort.js        rooms: create, join, find, listWaiting
-│   │   ├── PlayerIdentityPort.js     player of the tab: current, enter, forget
+│   │   ├── PlayerIdentityPort.js     player of the tab: current, register, login, isStillValid, forget
 │   │   └── HistoryPort.js            finished games: save, list, get
 │   └── application/                  interaction use cases; they only know the ports
-│       ├── playerUseCases.js         enter with a name, leave
+│       ├── playerUseCases.js         create an account, log in, leave
 │       ├── roomUseCases.js           create a room, join with a code, open rooms
 │       ├── gameUseCases.js           load, move and resign; archives the game when it ends
 │       ├── historyUseCases.js        list and replay games
 │       └── application.test.js
 ├── infrastructure/
 │   └── adapters/                     implementations of the ports
-│       ├── http/                     GameHttpAdapter (/api/games), PlayerHttpAdapter (/api/players), httpClient
+│       ├── http/                     GameHttpAdapter (/api/games), AuthenticationHttpAdapter (/api/auth), httpClient
 │       ├── mock/MockGameAdapter.js   in-memory double of game-service (tests and demo mode)
 │       ├── local/                    LocalRoomAdapter, LocalHistoryAdapter, SessionPlayerAdapter, playerSession, storageMap
 │       ├── serviceError.js           error with the status code (400, 404, 409, 422, 503)
 │       └── adapters.test.js
 └── ui/                               input adapter: React components and pages
     ├── App.jsx, servicesContext.js
-    ├── hooks/                        useHashRoute, usePolling, useTheme, toastContext
+    ├── hooks/                        useHashRoute, usePolling, useTheme, useErrorHandler, toastContext
     ├── components/                   Board, PlayerCard, MoveList, StatusBanner, ConfirmButton, Header, ToastProvider
     ├── pages/                        Welcome, Home, Room, Game, History, Replay
     └── styles/global.css             design tokens (CSS variables) and styles
@@ -64,9 +65,12 @@ Dependencies go in one direction only:
 
 ### Player identity
 
-`PlayerHttpAdapter` registers the username in `player-service` (`POST /api/players`). If it is already taken (409), it recovers that player (`GET /api/players?username=`), so the same username always has the same id. The games use that id.
+`AuthenticationHttpAdapter` creates the account (`POST /api/auth/register`) or logs in (`POST /api/auth/login`). `authentication-service` answers with a token and the player, whose id comes from `player-service`.
 
-The tab remembers its player in `sessionStorage`, so **each tab can be a different player**. There are no passwords until `authentication-service` exists: anyone who types a registered username enters as that player.
+- The tab remembers the player and the token in `sessionStorage`, so **each tab can be a different player**. The password is never stored.
+- The shared `httpClient` sends the token to `game-service` in the header `Authorization: Bearer`. The UI never sees it.
+- After a reload the session is checked with `GET /api/auth/me`. If it has expired, there or in the middle of a game, the tab goes back to the login, and after logging in it returns to the same game.
+- A token in `sessionStorage` can be read by any script running in the page, so the app loads no third-party scripts.
 
 ### Services that do not exist yet
 
@@ -90,13 +94,19 @@ npm install
 cp .env.example .env        # optional
 ```
 
-**With the backend.** Start `backend/game-service` (port 8080 by default) and `backend/player-service` with the environment variable `PORT=8081`, and then:
+**With the backend.** Start these three services, and then the frontend:
+
+| Service | Port | Environment variables to set |
+|---|---|---|
+| `backend/player-service` | 8081 | `PORT=8081` |
+| `backend/authentication-service` | 8082 | `TOKEN_SECRET=<32+ characters>` |
+| `backend/game-service` | 8080 | `TOKEN_SECRET=<the same value>` |
 
 ```bash
 npm run dev                 # http://localhost:5173
 ```
 
-Vite forwards `/api/players` to `VITE_PLAYERS_TARGET` and the rest of `/api` to `VITE_API_TARGET`, so there are no CORS problems. In production nginx does that forwarding.
+Vite forwards `/api/auth` to `VITE_AUTH_TARGET` and the rest of `/api` to `VITE_API_TARGET`, so there are no CORS problems. In production nginx does that forwarding.
 
 **Without the backend (demo mode).** Games are simulated in the browser and chess rules are not checked:
 
@@ -107,8 +117,8 @@ $env:VITE_USE_MOCK="true"; npm run dev    # PowerShell
 
 ### Simulating two players
 
-1. Open `http://localhost:5173`, type a username and click **Crear sala nueva** (create a new room). You will see the code.
-2. Open **another tab** with the same address, type another username and join with the code, or click *Unirse* (join) in the list of open rooms.
+1. Open `http://localhost:5173`, choose **Crear cuenta** (create account), type a username and a password, and click **Crear sala nueva** (create a new room). You will see the code.
+2. Open **another tab** with the same address, create another account and join with the code, or click *Unirse* (join) in the list of open rooms.
 3. The first tab plays white and the second plays black, with the board flipped. To move, click one of your pieces and then the destination square.
 
 ## Environment variables
@@ -116,7 +126,7 @@ $env:VITE_USE_MOCK="true"; npm run dev    # PowerShell
 | Variable | Default | Use |
 |---|---|---|
 | `VITE_API_TARGET` | `http://localhost:8080` | Target of the `/api` proxy in development (game-service) |
-| `VITE_PLAYERS_TARGET` | `http://localhost:8081` | Target of the `/api/players` proxy in development (player-service) |
+| `VITE_AUTH_TARGET` | `http://localhost:8082` | Target of the `/api/auth` proxy in development (authentication-service) |
 | `VITE_USE_MOCK` | `false` | `true` uses the in-browser doubles instead of the microservices |
 
 ## Scripts
