@@ -30,7 +30,7 @@ class GameTest {
     void knows_the_color_of_each_player() {
         assertEquals(PieceColor.WHITE, game.colorOf("u1"));
         assertEquals(PieceColor.BLACK, game.colorOf("u2"));
-        assertThrows(IllegalStateException.class, () -> game.colorOf("stranger"));
+        assertThrows(SecurityException.class, () -> game.colorOf("stranger"));
     }
 
     @Test

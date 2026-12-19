@@ -43,7 +43,7 @@ public record Game(String id, Player whitePlayer, Player blackPlayer, List<Move>
 
     public PieceColor colorOf(String playerId) {
         return Optional.ofNullable(Map.of(whitePlayer.id(), PieceColor.WHITE, blackPlayer.id(), PieceColor.BLACK).get(playerId))
-                .orElseThrow(() -> new IllegalStateException("Player " + playerId + " does not play in game " + id + "."));
+                .orElseThrow(() -> new SecurityException("Player " + playerId + " does not play in game " + id + "."));
     }
 
     public Game requireInProgress() {
