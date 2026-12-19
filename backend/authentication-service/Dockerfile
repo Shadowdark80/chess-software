@@ -1,8 +1,6 @@
 # Etapa 1: compila el servicio y genera un jar ejecutable con sus dependencias
 FROM maven:3.9-eclipse-temurin-26 AS build
 WORKDIR /app
-# Maven solo usa IPv4: en algunas redes de Docker, IPv6 no tiene salida a Internet
-ENV MAVEN_OPTS="-Djava.net.preferIPv4Stack=true"
 COPY pom.xml .
 RUN mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline
 COPY src ./src
