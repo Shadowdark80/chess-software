@@ -68,6 +68,7 @@ Every error returns `{"status": <code>, "message": "<reason>"}`, translated in o
 - **Nothing sensitive in logs or answers:** `Password`, `Credential` and `CredentialsRequest` hide the password or hash in `toString`, and no response includes the hash. A 500 answer does not show the internal message.
 - **Tokens:** JSON Web Tokens signed with HMAC-SHA256 (HS256), with claims `sub` (player id), `username`, `iat` and `exp`. They are built with the JDK's `Mac` and Gson, so no extra library is needed. A token is rejected if its header is not HS256, its signature does not match or it has expired.
 - **The signing key comes from `TOKEN_SECRET`.** The service does not start without it, or if it has fewer than 32 bytes.
+- **Who checks the tokens:** game-service verifies them on its own with the same `TOKEN_SECRET`, without calling this service on each move.
 - **Registration order:** the account is checked locally first, then player-service creates the profile, and only then is the credential stored. If player-service answers 409 or does not answer, no credential is stored.
 
 Known limits: there is no limit on login attempts, no way to log out before the token expires (tokens are not stored) and no password change yet. Players created in player-service before this service existed (from v1.1.0) cannot get a password for the same username.

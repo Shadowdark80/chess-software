@@ -27,7 +27,7 @@ Each microservice has one responsibility and its own database; they only share d
 |---|---|---|---|---|---|
 | `game-service` | Game rules: moves, turns, check, checkmate, stalemate, resignation | `game-db` | `/api/games` | game-service | Done (v1.0.0) |
 | `player-service` | Public player profile: unique username (no passwords) | `player-db` | `/api/players` | player-service | Done |
-| `authentication-service` | Credentials (hashed passwords), login and tokens | `auth-db` | `/api/auth` | authentication-service | Done (the frontend does not use it yet) |
+| `authentication-service` | Credentials (hashed passwords), login and tokens | `auth-db` | `/api/auth` | authentication-service | Done |
 | `room-service` | Putting players in touch: rooms with a shareable code | `room-db` | `/api/rooms` | ≈ matches-service (matchmaking) | Pending (rooms live in the browser for now) |
 | `history-service` | Persistent record of finished games and replay | `history-db` | `/api/history` | ≈ register-service (game records) | Pending (history lives in the browser for now) |
 | `realtime-service` | WebSocket notifications (optional) | none | `/ws` | — | Optional, later |
@@ -38,14 +38,16 @@ Each microservice has one responsibility and its own database; they only share d
 
 | Service | Method and route | Purpose |
 |---|---|---|
-| game-service | `POST /api/games` | Create a game with both players |
+| game-service | `POST /api/games` | Create a game with both players (needs a token) |
 | game-service | `GET /api/games/{id}`, `GET /api/games/{id}/moves` | Game state and moves |
-| game-service | `POST /api/games/{id}/moves`, `POST /api/games/{id}/resign` | Play a move, resign |
+| game-service | `POST /api/games/{id}/moves`, `POST /api/games/{id}/resign` | Play a move, resign (need a token) |
 | player-service | `POST /api/players` | Register a player (`{"username":"Ana"}`) |
 | player-service | `GET /api/players/{id}`, `GET /api/players?username=ana` | Find a player |
 | authentication-service | `POST /api/auth/register` | Create an account (`{"username":"Ana","password":"..."}`); it also creates the player profile |
 | authentication-service | `POST /api/auth/login` | Log in and get a token |
 | authentication-service | `GET /api/auth/me` with `Authorization: Bearer <token>` | Who the token belongs to |
+
+The frontend logs in through authentication-service and sends the token in `Authorization: Bearer <token>`. game-service checks its signature with the shared `TOKEN_SECRET` and takes the player from it, so nobody can move for somebody else.
 
 Every error returns `{"status": <code>, "message": "<reason>"}`. The full contract of each service is in its own README.
 
@@ -65,7 +67,7 @@ cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 docker compose up --build -d
 ```
 
-Open **http://localhost** and type a username: the frontend registers it in player-service, or recovers it if it already exists. To play against yourself, open a second tab with another username.
+Open **http://localhost** and create an account. To play against yourself, open a second tab and create another one.
 
 | Service | What it is | Port on your computer |
 |---|---|---|
@@ -121,7 +123,7 @@ After changing the code, run `docker compose up --build -d` again.
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `games` / `chess` / … | game-service database |
 | `PLAYER_DB_NAME` / `PLAYER_DB_USER` / `PLAYER_DB_PASSWORD` | `players` / `chess` / … | player-service database |
 | `AUTH_DB_NAME` / `AUTH_DB_USER` / `AUTH_DB_PASSWORD` | `credentials` / `chess` / … | authentication-service database |
-| `TOKEN_SECRET` | 32+ random characters | Key that signs the tokens. The service does not start without it |
+| `TOKEN_SECRET` | 32+ random characters | Key that signs the tokens (authentication-service) and checks them (game-service). Neither starts without it |
 | `TOKEN_TTL_MINUTES` | `120` | How long a token is valid |
 | `HISTORY_SERVICE_URL` | empty | Will be filled in when history-service exists |
 

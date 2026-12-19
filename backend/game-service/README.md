@@ -16,14 +16,16 @@ software.ulpgc.chess.game
 │   │                                 KingSafety, PieceMovements, PawnMovement, MovementRule
 │   ├── ports
 │   │   ├── in                        GameService
-│   │   └── out                       GameRepositoryPort, GameFinishedPublisher
-│   └── dtos                          CreateGameRequest, MoveRequest, ResignRequest,
-│                                     GameResponse, MoveDto, PlayerDto, ErrorResponse
+│   │   └── out                       GameRepositoryPort, GameFinishedPublisher, TokenVerifier
+│   └── dtos                          CreateGameRequest, MoveRequest, GameResponse,
+│                                     MoveDto, PlayerDto, ErrorResponse
 └── infrastructure/adapters
-    ├── http                          GameHttpServer, GameController, ErrorHandler (Javalin + Gson)
+    ├── http                          GameHttpServer, GameController, BearerAuthentication,
+    │                                 ErrorHandler (Javalin + Gson)
     ├── persistence                   JdbcGameRepository (PostgreSQL), InMemoryGameRepository,
     │                                 Database, SchemaMigration, JdbcGameReader, JdbcGameWriter
-    └── history                       HttpGameFinishedPublisher, LoggingGameFinishedPublisher
+    ├── history                       HttpGameFinishedPublisher, LoggingGameFinishedPublisher
+    └── security                      JwtTokenVerifier
 ```
 
 - Dependencies go from `infrastructure` to `architecture`, never the other way round.
@@ -40,9 +42,20 @@ All routes accept and return JSON. nginx forwards `/api/games` to this service w
 | POST | `/api/games` | `{"whitePlayer":{"id":"u1","name":"Ana"},"blackPlayer":{"id":"u2","name":"Bob"}}` | 201 + game |
 | GET | `/api/games/{id}` | | 200 + game |
 | GET | `/api/games/{id}/moves` | | 200 + list of moves |
-| POST | `/api/games/{id}/moves` | `{"playerId":"u1","from":"e2","to":"e4"}` | 200 + game |
-| POST | `/api/games/{id}/resign` | `{"playerId":"u1"}` | 200 + finished game |
+| POST | `/api/games/{id}/moves` | `{"from":"e2","to":"e4"}` | 200 + game |
+| POST | `/api/games/{id}/resign` | | 200 + finished game |
 | GET | `/health` | | 200 `{"status":"UP"}` |
+
+### Authentication
+
+The three `POST` routes need the token given by `authentication-service`, in the header `Authorization: Bearer <token>`. The `GET` routes are public, so anybody can watch a game.
+
+- **The player is taken from the token**, never from the body, so nobody can move for somebody else. A `playerId` in the body is ignored.
+- Creating a game requires being one of its two players.
+- **The token is checked here, without calling authentication-service:** both services share `TOKEN_SECRET`, and `JwtTokenVerifier` checks the HS256 signature and the expiration. Moves need no extra request and keep working if authentication-service is down. In exchange, the secret has to be the same in both services, and whoever knows it could also sign tokens. With more services, signing with a private key and verifying with a public one (RS256) would avoid that.
+- `BearerAuthentication` (HTTP adapter) finds out who is calling (401 if unknown), and the domain decides whether they may act in that game (403 if not).
+
+**Breaking change from v1.x:** the `POST` routes did not need a token before, and `playerId` was sent in the body.
 
 Example of a game (`board` includes every occupied square; it is shortened here):
 
@@ -71,13 +84,15 @@ Example of a game (`board` includes every occupied square; it is shortened here)
 
 ### Errors
 
-Every error returns `{"status": <code>, "message": "<reason>"}`. They are translated in a single place, `ErrorHandler`, through a map from exception type to code. Standard Java exceptions are used, with no custom classes:
+Every error returns `{"status": <code>, "message": "<reason>"}`. They are translated in a single place, `ErrorHandler`, through a map from exception type to code. Standard exceptions are used, with no custom classes:
 
 | Code | When | Exception |
 |---|---|---|
 | 400 | A field is missing, the body is empty or the JSON is malformed | `NullPointerException`, `JsonParseException` |
+| 401 | The token is missing, malformed, tampered with or expired | `UnauthorizedResponse` (Javalin) |
+| 403 | The token belongs to somebody who does not play in that game | `SecurityException` |
 | 404 | The game does not exist | `NoSuchElementException` |
-| 409 | It is not your turn, the game has already finished or the player is not in the game | `IllegalStateException` |
+| 409 | It is not your turn or the game has already finished | `IllegalStateException` |
 | 422 | Invalid move, non-existent square or data that breaks the rules (e.g. a player against themselves) | `IllegalArgumentException` |
 | 500 | Unexpected error, for example from the database | any other |
 
@@ -122,13 +137,14 @@ If `DB_URL` is not set, the service uses `InMemoryGameRepository`. It is useful 
 | `PORT` | `8080` | HTTP port |
 | `DB_URL` | (empty: in memory) | e.g. `jdbc:postgresql://game-db:5432/games` |
 | `DB_USER` / `DB_PASSWORD` | empty | Database credentials. They never go in the code |
+| `TOKEN_SECRET` | **required** | Key that checks the tokens: the same value as in authentication-service, at least 32 characters |
 | `HISTORY_SERVICE_URL` | (empty: log only) | e.g. `http://history-service:8080`. When a game ends, `POST {url}/api/history/games` is sent with the game's JSON |
 
 If `history-service` does not answer, the error is logged and the game carries on. Sending is asynchronous.
 
 ## Running
 
-Requirements: JDK 26 and Maven 3.9.
+Requirements: JDK 26 and Maven 3.9. The service does not start without `TOKEN_SECRET`; in IntelliJ, set it in the run configuration.
 
 ```bash
 mvn test                                   # tests + coverage report in target/site/jacoco
@@ -140,20 +156,21 @@ With Docker (multi-stage: Maven + JDK 26 to build, JRE 26 Alpine to run):
 
 ```bash
 docker build -t game-service .
-docker run -p 8080:8080 -e DB_URL=jdbc:postgresql://host:5432/games -e DB_USER=... -e DB_PASSWORD=... game-service
+docker run -p 8080:8080 -e DB_URL=jdbc:postgresql://host:5432/games -e DB_USER=... -e DB_PASSWORD=... -e TOKEN_SECRET=... game-service
 ```
 
 In the full deployment, the root `docker-compose.yml` starts it together with its `game-db` database, behind nginx.
 
 ## Verification
 
-There are 84 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
+There are 92 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
 - Model and the rules of each piece, with legal and illegal cases, blocking, captures, promotion, check, pinned pieces, fool's mate and stalemate.
 - The use case with in-memory doubles. It checks that the publisher is called only once when a game ends.
 - DTO mapping.
 - The HTTP API end to end on a random port, with every route and every error code.
 - The JDBC adapter against H2 in PostgreSQL mode (tests only), including persistence after a restart.
 - The HTTP publisher against a fake server.
+- Token verification: valid, expired, tampered, signed with another key or algorithm, and malformed.
 
 Results:
 - JaCoCo coverage: 96 % of lines and 98 % of branches. Only `Main` is left out.
