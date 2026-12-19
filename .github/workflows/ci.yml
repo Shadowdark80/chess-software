@@ -60,12 +60,21 @@ jobs:
     name: Whole system with Docker Compose
     needs: [backend, frontend]
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.yml:.github/docker-compose.ci.yml
     steps:
       - uses: actions/checkout@v7
-      - name: Start every service
+      - name: Show how a container reaches Maven Central
+        run: |
+          docker run --rm maven:3.9-eclipse-temurin-26 sh -c '
+            getent ahosts repo.maven.apache.org
+            for ip in 4 6; do echo "IPv$ip:"; curl -$ip -sSI --max-time 20 https://repo.maven.apache.org/maven2/ | head -1; done' || true
+      - name: Build the images
         run: |
           cp .env.example .env
-          docker compose up --build --detach --wait --wait-timeout 180
+          docker compose build
+      - name: Start every service
+        run: docker compose up --detach --wait --wait-timeout 180
       - name: Check the frontend, the login and the protected games through nginx
         run: |
           curl --fail --silent --show-error --retry 5 --retry-all-errors --output /dev/null http://localhost/
