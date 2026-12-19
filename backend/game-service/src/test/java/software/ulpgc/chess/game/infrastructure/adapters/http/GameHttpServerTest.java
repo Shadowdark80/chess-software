@@ -18,6 +18,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -30,7 +31,12 @@ class GameHttpServerTest {
 
     @BeforeEach
     void start() {
-        server = new GameHttpServer(new GameUseCase(new InMemoryGameRepository(), published::add, () -> "g1", Clock.systemUTC()), gson).start(0);
+        server = new GameHttpServer(new GameUseCase(new InMemoryGameRepository(), published::add, () -> "g1", Clock.systemUTC()), GameHttpServerTest::fakeVerifier, gson).start(0);
+    }
+
+    /** In these tests the token is the player id itself. */
+    private static Optional<String> fakeVerifier(String token) {
+        return Optional.of(token).filter(id -> !id.equals("expired"));
     }
 
     @AfterEach
@@ -45,65 +51,85 @@ class GameHttpServerTest {
 
     @Test
     void creates_a_game() throws Exception {
-        HttpResponse<String> response = post("/api/games", NEW_GAME);
+        HttpResponse<String> response = post("w", "/api/games", NEW_GAME);
         assertResponse(201, "IN_PROGRESS", response);
         assertEquals("g1", json(response).get("id").getAsString());
     }
 
     @Test
     void returns_a_game_and_its_moves() throws Exception {
-        post("/api/games", NEW_GAME);
-        post("/api/games/g1/moves", "{\"playerId\":\"w\",\"from\":\"e2\",\"to\":\"e4\"}");
+        post("w", "/api/games", NEW_GAME);
+        post("w", "/api/games/g1/moves", "{\"from\":\"e2\",\"to\":\"e4\"}");
         assertResponse(200, "\"turn\":\"BLACK\"", get("/api/games/g1"));
         assertResponse(200, "[{\"number\":1,\"color\":\"WHITE\",\"from\":\"e2\",\"to\":\"e4\"}]", get("/api/games/g1/moves"));
     }
 
     @Test
     void registers_a_move() throws Exception {
-        post("/api/games", NEW_GAME);
-        HttpResponse<String> response = post("/api/games/g1/moves", "{\"playerId\":\"w\",\"from\":\"g1\",\"to\":\"f3\"}");
+        post("w", "/api/games", NEW_GAME);
+        HttpResponse<String> response = post("w", "/api/games/g1/moves", "{\"from\":\"g1\",\"to\":\"f3\"}");
         assertResponse(200, "\"f3\":\"WHITE_KNIGHT\"", response);
     }
 
     @Test
     void resigns_a_game_and_publishes_it() throws Exception {
-        post("/api/games", NEW_GAME);
-        assertResponse(200, "\"outcome\":\"WHITE_WINS\",\"reason\":\"RESIGNATION\"", post("/api/games/g1/resign", "{\"playerId\":\"b\"}"));
+        post("w", "/api/games", NEW_GAME);
+        assertResponse(200, "\"outcome\":\"WHITE_WINS\",\"reason\":\"RESIGNATION\"", post("b", "/api/games/g1/resign", "{}"));
         assertEquals(1, published.size());
     }
 
     @Test
     void incomplete_or_malformed_data_is_a_bad_request() throws Exception {
-        assertResponse(400, "whitePlayer is required", post("/api/games", "{\"blackPlayer\":{\"id\":\"b\",\"name\":\"Black\"}}"));
-        assertResponse(400, "\"status\":400", post("/api/games", "{not json"));
-        assertResponse(400, "Request body is required", post("/api/games", ""));
-        post("/api/games", NEW_GAME);
-        assertResponse(400, "from is required", post("/api/games/g1/moves", "{\"playerId\":\"w\",\"to\":\"e4\"}"));
-        assertResponse(400, "playerId is required", post("/api/games/g1/resign", "{}"));
+        assertResponse(400, "whitePlayer is required", post("w", "/api/games", "{\"blackPlayer\":{\"id\":\"b\",\"name\":\"Black\"}}"));
+        assertResponse(400, "\"status\":400", post("w", "/api/games", "{not json"));
+        assertResponse(400, "Request body is required", post("w", "/api/games", ""));
+        post("w", "/api/games", NEW_GAME);
+        assertResponse(400, "from is required", post("w", "/api/games/g1/moves", "{\"to\":\"e4\"}"));
+        assertResponse(400, "to is required", post("w", "/api/games/g1/moves", "{\"from\":\"e2\"}"));
     }
 
     @Test
     void unknown_game_is_not_found() throws Exception {
         assertResponse(404, "does not exist", get("/api/games/nope"));
         assertResponse(404, "does not exist", get("/api/games/nope/moves"));
-        assertResponse(404, "does not exist", post("/api/games/nope/moves", "{\"playerId\":\"w\",\"from\":\"e2\",\"to\":\"e4\"}"));
+        assertResponse(404, "does not exist", post("w", "/api/games/nope/moves", "{\"from\":\"e2\",\"to\":\"e4\"}"));
     }
 
     @Test
     void wrong_turn_or_finished_game_is_a_conflict() throws Exception {
-        post("/api/games", NEW_GAME);
-        assertResponse(409, "not your turn", post("/api/games/g1/moves", "{\"playerId\":\"b\",\"from\":\"e7\",\"to\":\"e5\"}"));
-        post("/api/games/g1/resign", "{\"playerId\":\"w\"}");
-        assertResponse(409, "already finished", post("/api/games/g1/moves", "{\"playerId\":\"w\",\"from\":\"e2\",\"to\":\"e4\"}"));
+        post("w", "/api/games", NEW_GAME);
+        assertResponse(409, "not your turn", post("b", "/api/games/g1/moves", "{\"from\":\"e7\",\"to\":\"e5\"}"));
+        post("w", "/api/games/g1/resign", "{}");
+        assertResponse(409, "already finished", post("w", "/api/games/g1/moves", "{\"from\":\"e2\",\"to\":\"e4\"}"));
     }
 
     @Test
     void invalid_moves_and_data_are_unprocessable() throws Exception {
-        post("/api/games", NEW_GAME);
-        assertResponse(422, "cannot move that way", post("/api/games/g1/moves", "{\"playerId\":\"w\",\"from\":\"e2\",\"to\":\"e5\"}"));
-        assertResponse(422, "Invalid square", post("/api/games/g1/moves", "{\"playerId\":\"w\",\"from\":\"e22\",\"to\":\"e4\"}"));
+        post("w", "/api/games", NEW_GAME);
+        assertResponse(422, "cannot move that way", post("w", "/api/games/g1/moves", "{\"from\":\"e2\",\"to\":\"e5\"}"));
+        assertResponse(422, "Invalid square", post("w", "/api/games/g1/moves", "{\"from\":\"e22\",\"to\":\"e4\"}"));
         assertResponse(422, "cannot play against themselves",
-                post("/api/games", "{\"whitePlayer\":{\"id\":\"w\",\"name\":\"A\"},\"blackPlayer\":{\"id\":\"w\",\"name\":\"B\"}}"));
+                post("w", "/api/games", "{\"whitePlayer\":{\"id\":\"w\",\"name\":\"A\"},\"blackPlayer\":{\"id\":\"w\",\"name\":\"B\"}}"));
+    }
+
+    @Test
+    void acting_needs_a_valid_token() throws Exception {
+        String move = "{\"from\":\"e2\",\"to\":\"e4\"}";
+        assertResponse(401, "Invalid or expired token", post("expired", "/api/games", NEW_GAME));
+        post("w", "/api/games", NEW_GAME);
+        assertResponse(401, "Missing header", postWith("Basic dzp3", "/api/games/g1/moves", move));
+        assertResponse(401, "Invalid or expired token", post("expired", "/api/games/g1/moves", move));
+        assertResponse(401, "Invalid or expired token", post("expired", "/api/games/g1/resign", ""));
+        assertResponse(200, "\"moves\":[]", get("/api/games/g1"));
+    }
+
+    @Test
+    void nobody_can_act_in_the_game_of_others() throws Exception {
+        assertResponse(403, "does not play", post("stranger", "/api/games", NEW_GAME));
+        post("w", "/api/games", NEW_GAME);
+        assertResponse(403, "does not play", post("stranger", "/api/games/g1/moves", "{\"from\":\"e2\",\"to\":\"e4\"}"));
+        assertResponse(403, "does not play", post("stranger", "/api/games/g1/resign", ""));
+        assertResponse(409, "not your turn", post("b", "/api/games/g1/moves", "{\"playerId\":\"w\",\"from\":\"e2\",\"to\":\"e4\"}"));
     }
 
     @Test
@@ -116,9 +142,13 @@ class GameHttpServerTest {
         return client.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private HttpResponse<String> post(String path, String body) throws IOException, InterruptedException {
-        return client.send(HttpRequest.newBuilder(uri(path)).POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-                HttpResponse.BodyHandlers.ofString());
+    private HttpResponse<String> post(String token, String path, String body) throws IOException, InterruptedException {
+        return postWith("Bearer " + token, path, body);
+    }
+
+    private HttpResponse<String> postWith(String authorization, String path, String body) throws IOException, InterruptedException {
+        return client.send(HttpRequest.newBuilder(uri(path)).header("Authorization", authorization)
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private URI uri(String path) {

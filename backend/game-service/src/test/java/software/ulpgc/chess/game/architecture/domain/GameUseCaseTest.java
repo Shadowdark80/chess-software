@@ -24,7 +24,7 @@ class GameUseCaseTest {
     private final InMemoryGameRepository repository = new InMemoryGameRepository();
     private final List<Game> published = new ArrayList<>();
     private final GameUseCase games = new GameUseCase(repository, published::add, () -> "g1", CLOCK);
-    private final Game created = games.create(new Player("w", "White"), new Player("b", "Black"));
+    private final Game created = games.create("w", new Player("w", "White"), new Player("b", "Black"));
 
     @Test
     void creates_and_stores_a_game_in_progress() {
@@ -33,6 +33,16 @@ class GameUseCaseTest {
         assertEquals(CLOCK.instant(), created.createdAt());
         assertEquals(Optional.of(created), repository.findById("g1"));
         assertEquals(created, games.get("g1"));
+    }
+
+    @Test
+    void only_one_of_the_players_can_create_or_resign_a_game() {
+        GameUseCase others = new GameUseCase(repository, published::add, () -> "g2", CLOCK);
+        assertThrows(SecurityException.class, () -> others.create("stranger", created.whitePlayer(), created.blackPlayer()));
+        assertEquals(Optional.empty(), repository.findById("g2"));
+        assertEquals("g2", others.create("b", created.whitePlayer(), created.blackPlayer()).id());
+        assertThrows(SecurityException.class, () -> games.resign("g1", "stranger"));
+        assertTrue(published.isEmpty());
     }
 
     @Test
@@ -54,7 +64,7 @@ class GameUseCaseTest {
     @Test
     void rejects_moves_out_of_turn_or_from_strangers() {
         assertThrows(IllegalStateException.class, () -> games.move("g1", "b", Move.fromTo("e7", "e5")));
-        assertThrows(IllegalStateException.class, () -> games.move("g1", "stranger", Move.fromTo("e2", "e4")));
+        assertThrows(SecurityException.class, () -> games.move("g1", "stranger", Move.fromTo("e2", "e4")));
         assertThrows(NullPointerException.class, () -> games.move("g1", null, Move.fromTo("e2", "e4")));
     }
 

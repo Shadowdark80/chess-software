@@ -51,18 +51,14 @@ class DtoMappingTest {
         CreateGameRequest create = new CreateGameRequest(new PlayerDto("w", "White"), new PlayerDto("b", "Black"));
         assertEquals(new Player("w", "White"), create.white());
         assertEquals(new Player("b", "Black"), create.black());
-        assertEquals(Move.fromTo("e2", "e4"), new MoveRequest("w", "e2", "e4").toMove());
-        assertEquals("w", new MoveRequest("w", "e2", "e4").player());
-        assertEquals("b", new ResignRequest("b").player());
+        assertEquals(Move.fromTo("e2", "e4"), new MoveRequest("e2", "e4").toMove());
     }
 
     @Test
     void incomplete_requests_are_rejected() {
         assertThrows(NullPointerException.class, () -> new CreateGameRequest(null, new PlayerDto("b", "Black")).white());
         assertThrows(NullPointerException.class, () -> new CreateGameRequest(new PlayerDto("w", "White"), null).black());
-        assertThrows(NullPointerException.class, () -> new MoveRequest(null, "e2", "e4").player());
-        assertThrows(NullPointerException.class, () -> new MoveRequest("w", null, "e4").toMove());
-        assertThrows(NullPointerException.class, () -> new MoveRequest("w", "e2", null).toMove());
-        assertThrows(NullPointerException.class, () -> new ResignRequest(null).player());
+        assertThrows(NullPointerException.class, () -> new MoveRequest(null, "e4").toMove());
+        assertThrows(NullPointerException.class, () -> new MoveRequest("e2", null).toMove());
     }
 }
