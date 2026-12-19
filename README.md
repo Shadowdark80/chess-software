@@ -7,12 +7,16 @@ A system of rooms to play chess between two people: project for Software Enginee
 | Frontend (React + Vite) | `frontend/` | [frontend/README.md](frontend/README.md) |
 | game-service: game logic (Java 26 + Javalin + PostgreSQL) | `backend/game-service/` | [backend/game-service/README.md](backend/game-service/README.md) |
 | player-service: player profiles (Java 26 + Javalin + PostgreSQL) | `backend/player-service/` | [backend/player-service/README.md](backend/player-service/README.md) |
+| authentication-service: credentials, login and tokens (Java 26 + Javalin + PostgreSQL) | `backend/authentication-service/` | [backend/authentication-service/README.md](backend/authentication-service/README.md) |
 | Gateway and load balancing | `nginx/nginx.conf` | this README |
 
 ```
 browser ──► nginx :80 ──┬─► frontend (nginx serving the static files)
                         ├─► /api/games ───► game-service (N replicas) ─► game-db (PostgreSQL)
-                        └─► /api/players ─► player-service ────────────► player-db (PostgreSQL)
+                        ├─► /api/players ─► player-service ────────────► player-db (PostgreSQL)
+                        │                         ▲
+                        │                         │ creates the profile
+                        └─► /api/auth ────► authentication-service ─────► auth-db (PostgreSQL)
 ```
 
 ## Microservices
@@ -23,7 +27,7 @@ Each microservice has one responsibility and its own database; they only share d
 |---|---|---|---|---|---|
 | `game-service` | Game rules: moves, turns, check, checkmate, stalemate, resignation | `game-db` | `/api/games` | game-service | Done (v1.0.0) |
 | `player-service` | Public player profile: unique username (no passwords) | `player-db` | `/api/players` | player-service | Done |
-| `authentication-service` | Credentials, login and tokens | `auth-db` | `/api/auth` | authentication-service | Pending |
+| `authentication-service` | Credentials (hashed passwords), login and tokens | `auth-db` | `/api/auth` | authentication-service | Done (the frontend does not use it yet) |
 | `room-service` | Putting players in touch: rooms with a shareable code | `room-db` | `/api/rooms` | ≈ matches-service (matchmaking) | Pending (rooms live in the browser for now) |
 | `history-service` | Persistent record of finished games and replay | `history-db` | `/api/history` | ≈ register-service (game records) | Pending (history lives in the browser for now) |
 | `realtime-service` | WebSocket notifications (optional) | none | `/ws` | — | Optional, later |
@@ -39,6 +43,9 @@ Each microservice has one responsibility and its own database; they only share d
 | game-service | `POST /api/games/{id}/moves`, `POST /api/games/{id}/resign` | Play a move, resign |
 | player-service | `POST /api/players` | Register a player (`{"username":"Ana"}`) |
 | player-service | `GET /api/players/{id}`, `GET /api/players?username=ana` | Find a player |
+| authentication-service | `POST /api/auth/register` | Create an account (`{"username":"Ana","password":"..."}`); it also creates the player profile |
+| authentication-service | `POST /api/auth/login` | Log in and get a token |
+| authentication-service | `GET /api/auth/me` with `Authorization: Bearer <token>` | Who the token belongs to |
 
 Every error returns `{"status": <code>, "message": "<reason>"}`. The full contract of each service is in its own README.
 
@@ -54,7 +61,7 @@ This is the recommended way: you do not need to install Java, Maven, Node.js or 
 
 ```bash
 cp .env.example .env          # PowerShell: Copy-Item .env.example .env
-# edit .env and set your own password in POSTGRES_PASSWORD
+# edit .env: set your own database passwords and a random TOKEN_SECRET (32+ characters)
 docker compose up --build -d
 ```
 
@@ -62,12 +69,14 @@ Open **http://localhost** and type a username: the frontend registers it in play
 
 | Service | What it is | Port on your computer |
 |---|---|---|
-| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service and `/api/players` to player-service | `NGINX_PORT` (80) |
+| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service, `/api/players` to player-service and `/api/auth` to authentication-service | `NGINX_PORT` (80) |
 | `frontend` | The built React application | none (internal network only) |
 | `game-service` | Games microservice | none |
 | `game-db` | game-service's own PostgreSQL, with the `game-db-data` volume | none |
 | `player-service` | Players microservice | none |
 | `player-db` | player-service's own PostgreSQL, with the `player-db-data` volume | none |
+| `authentication-service` | Accounts and tokens microservice | none |
+| `auth-db` | authentication-service's own PostgreSQL, with the `auth-db-data` volume | none |
 
 Only nginx publishes a port. Everything else talks over the internal `chess` network, using each service name as host.
 
@@ -111,6 +120,9 @@ After changing the code, run `docker compose up --build -d` again.
 | `NGINX_PORT` | `80` | Port of your computer where the application opens. Change it if 80 is taken |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `games` / `chess` / … | game-service database |
 | `PLAYER_DB_NAME` / `PLAYER_DB_USER` / `PLAYER_DB_PASSWORD` | `players` / `chess` / … | player-service database |
+| `AUTH_DB_NAME` / `AUTH_DB_USER` / `AUTH_DB_PASSWORD` | `credentials` / `chess` / … | authentication-service database |
+| `TOKEN_SECRET` | 32+ random characters | Key that signs the tokens. The service does not start without it |
+| `TOKEN_TTL_MINUTES` | `120` | How long a token is valid |
 | `HISTORY_SERVICE_URL` | empty | Will be filled in when history-service exists |
 
 The `.env` file is in `.gitignore`: credentials are never pushed to the repository.
