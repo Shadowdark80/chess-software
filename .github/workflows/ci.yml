@@ -60,19 +60,17 @@ jobs:
     name: Whole system with Docker Compose
     needs: [backend, frontend]
     runs-on: ubuntu-latest
-    env:
-      COMPOSE_FILE: docker-compose.yml:.github/docker-compose.ci.yml
     steps:
       - uses: actions/checkout@v7
-      - name: Show how a container reaches Maven Central
-        run: |
-          docker run --rm maven:3.9-eclipse-temurin-26 sh -c '
-            getent ahosts repo.maven.apache.org
-            for ip in 4 6; do echo "IPv$ip:"; curl -$ip -sSI --max-time 20 https://repo.maven.apache.org/maven2/ | head -1; done' || true
+      # Maven cannot download anything from Docker's own build network in the runner, so the Java
+      # images are built with the network of the machine. Compose then finds them already built.
       - name: Build the images
         run: |
           cp .env.example .env
-          docker compose build
+          for service in backend/*/; do
+            docker build --network host --tag "chess-software-$(basename "$service")" "$service"
+          done
+          docker compose build frontend
       - name: Start every service
         run: docker compose up --detach --wait --wait-timeout 180
       - name: Check the frontend, the login and the protected games through nginx
