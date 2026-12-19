@@ -1,5 +1,7 @@
 # chess-software
 
+[![CI](https://github.com/Shadowdark80/chess-software/actions/workflows/ci.yml/badge.svg)](https://github.com/Shadowdark80/chess-software/actions/workflows/ci.yml)
+
 A system of rooms to play chess between two people: project for Software Engineering II (ULPGC). It is a microservice-oriented application, with separate frontend and backend and hexagonal architecture in both.
 
 | Part | Folder | Documentation |
@@ -128,6 +130,17 @@ After changing the code, run `docker compose up --build -d` again.
 | `HISTORY_SERVICE_URL` | empty | Will be filled in when history-service exists |
 
 The `.env` file is in `.gitignore`: credentials are never pushed to the repository.
+
+## CI/CD
+
+Two GitHub Actions workflows, in `.github/workflows/`:
+
+| Workflow | When it runs | What it does |
+|---|---|---|
+| `ci.yml` | On each push to `develop1` or `master`, and on pull requests to `master` | Tests the three microservices in parallel and saves their JaCoCo reports; runs ESLint, the tests and the build of the frontend; then starts the whole system with Docker Compose and checks it through nginx |
+| `release.yml` | When a tag like `v2.1.0` is pushed | Runs the same checks, publishes the Docker images in GitHub Container Registry with the version as their tag, and creates the GitHub release with the jars |
+
+If any check fails, nothing is published. The text of a release comes from `.github/releases/<tag>.md` if that file exists; otherwise GitHub generates it.
 
 ## Development without Docker
 
