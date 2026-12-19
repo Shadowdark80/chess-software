@@ -36,6 +36,7 @@ services:
       DB_USER: ${POSTGRES_USER:?Copia .env.example a .env}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?Copia .env.example a .env}
       HISTORY_SERVICE_URL: ${HISTORY_SERVICE_URL:-}
+      TOKEN_SECRET: ${TOKEN_SECRET:?Copia .env.example a .env y pon un TOKEN_SECRET de al menos 32 caracteres}
     depends_on:
       game-db:
         condition: service_healthy
