@@ -34,8 +34,10 @@ public class GameUseCase implements GameService {
     }
 
     @Override
-    public Game create(Player whitePlayer, Player blackPlayer) {
-        return store(Game.start(idGenerator.get(), whitePlayer, blackPlayer, clock.instant()));
+    public Game create(String creatorId, Player whitePlayer, Player blackPlayer) {
+        Game game = Game.start(idGenerator.get(), whitePlayer, blackPlayer, clock.instant());
+        requirePlayer(game, creatorId);
+        return store(game);
     }
 
     @Override
@@ -57,6 +59,10 @@ public class GameUseCase implements GameService {
     public Game resign(String gameId, String playerId) {
         Game game = get(gameId).requireInProgress();
         return store(game.finish(GameResult.resignation(game.colorOf(playerId).opposite()), clock.instant()));
+    }
+
+    private void requirePlayer(Game game, String playerId) {
+        game.colorOf(playerId);
     }
 
     private void requireTurn(Game game, PieceColor mover) {

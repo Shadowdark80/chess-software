@@ -10,6 +10,7 @@ import software.ulpgc.chess.game.infrastructure.adapters.http.GameHttpServer;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.Database;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.InMemoryGameRepository;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.JdbcGameRepository;
+import software.ulpgc.chess.game.infrastructure.adapters.security.JwtTokenVerifier;
 
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -21,7 +22,12 @@ public class Main {
 
     public static void main(String[] args) {
         GameUseCase games = new GameUseCase(repository(), publisher(), () -> UUID.randomUUID().toString(), Clock.systemUTC());
-        new GameHttpServer(games, GSON).start(Integer.parseInt(env("PORT").orElse("8080")));
+        new GameHttpServer(games, new JwtTokenVerifier(tokenSecret(), Clock.systemUTC()), GSON).start(Integer.parseInt(env("PORT").orElse("8080")));
+    }
+
+    private static String tokenSecret() {
+        return env("TOKEN_SECRET").orElseThrow(() -> new IllegalStateException(
+                "TOKEN_SECRET is not set: use the same value as authentication-service."));
     }
 
     private static GameRepositoryPort repository() {

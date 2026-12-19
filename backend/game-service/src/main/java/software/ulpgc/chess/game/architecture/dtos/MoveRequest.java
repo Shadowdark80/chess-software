@@ -4,11 +4,7 @@ import software.ulpgc.chess.game.architecture.model.Move;
 
 import java.util.Objects;
 
-public record MoveRequest(String playerId, String from, String to) {
-
-    public String player() {
-        return Objects.requireNonNull(playerId, "playerId is required.");
-    }
+public record MoveRequest(String from, String to) {
 
     public Move toMove() {
         return Move.fromTo(Objects.requireNonNull(from, "from is required."), Objects.requireNonNull(to, "to is required."));

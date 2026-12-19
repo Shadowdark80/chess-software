@@ -5,7 +5,7 @@ import software.ulpgc.chess.game.architecture.model.Move;
 import software.ulpgc.chess.game.architecture.model.Player;
 
 public interface GameService {
-    Game create(Player whitePlayer, Player blackPlayer);
+    Game create(String creatorId, Player whitePlayer, Player blackPlayer);
 
     Game get(String gameId);
 
