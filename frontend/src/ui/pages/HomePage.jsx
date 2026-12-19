@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useServices } from '../servicesContext.js'
-import { useToast } from '../hooks/toastContext.js'
+import { useErrorHandler } from '../hooks/useErrorHandler.js'
 import { navigate } from '../hooks/useHashRoute.js'
 import { usePolling } from '../hooks/usePolling.js'
 
 /** Create a room, join one with a code, or pick one of the rooms waiting for a rival. */
-export default function HomePage({ player }) {
+export default function HomePage({ player, onSessionExpired }) {
   const { rooms } = useServices()
-  const toast = useToast()
+  const onError = useErrorHandler(onSessionExpired)
   const [code, setCode] = useState('')
   const [waiting, setWaiting] = useState([])
   const [busy, setBusy] = useState(false)
@@ -19,7 +19,7 @@ export default function HomePage({ player }) {
     try {
       await action()
     } catch (error) {
-      toast(error)
+      onError(error)
     } finally {
       setBusy(false)
     }

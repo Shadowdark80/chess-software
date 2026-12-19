@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       proxy: {
-        '/api/players': forwardTo(env.VITE_PLAYERS_TARGET || 'http://localhost:8081'),
+        '/api/auth': forwardTo(env.VITE_AUTH_TARGET || 'http://localhost:8082'),
         '/api': forwardTo(env.VITE_API_TARGET || 'http://localhost:8080'),
       },
     },

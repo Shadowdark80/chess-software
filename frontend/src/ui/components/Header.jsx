@@ -22,7 +22,7 @@ export default function Header({ route, player, theme, onToggleTheme, onLeave, m
         {player && (
           <span className="chip" title="Tu nombre en esta pestaña">
             <span className="chip__dot" aria-hidden="true" />{player.name}
-            <button type="button" className="chip__leave" onClick={() => { onLeave(); navigate('/') }}>Salir</button>
+            <button type="button" className="chip__leave" aria-label="Cerrar sesión" title="Cerrar sesión" onClick={() => { onLeave(); navigate('/') }}>Salir</button>
           </span>
         )}
         <button type="button" className="icon-button" onClick={onToggleTheme} aria-label={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}>

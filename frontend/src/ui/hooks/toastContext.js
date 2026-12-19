@@ -2,6 +2,8 @@ import { createContext, useContext } from 'react'
 
 const TITLES = {
   400: 'Faltan datos',
+  401: 'Sesión caducada',
+  403: 'No tienes permiso',
   404: 'No encontrado',
   409: 'Ahora no se puede',
   422: 'Movimiento no válido',

@@ -24,20 +24,28 @@ beforeEach(() => {
 })
 
 describe('players', () => {
+  const PASSWORD = 'correct-horse'
   const createPlayers = () =>
     createPlayerUseCases(createSessionPlayerAdapter(createPlayerSession(createMemoryStorage()), () => 'p1'))
 
-  it('enters with a trimmed name and can leave', async () => {
+  it.each(['register', 'login'])('can %s with a trimmed name and leave', async (action) => {
     const players = createPlayers()
-    expect(await players.enter('  Ana  ')).toEqual({ id: 'p1', name: 'Ana' })
+    expect(await players[action]('  Ana  ', PASSWORD)).toEqual({ id: 'p1', name: 'Ana' })
     expect(players.current()).toEqual({ id: 'p1', name: 'Ana' })
+    expect(await players.isStillValid()).toBe(true)
     players.leave()
     expect(players.current()).toBeNull()
   })
 
   it.each([' ab ', 'José', 'Ana López', 'a'.repeat(21), '', undefined])('rejects the username %s', async (name) => {
     const players = createPlayers()
-    await expect(players.enter(name)).rejects.toThrow('De 3 a 20 caracteres')
+    await expect(players.register(name, PASSWORD)).rejects.toThrow('de 3 a 20 caracteres')
+    expect(players.current()).toBeNull()
+  })
+
+  it.each(['short', 'x'.repeat(65), undefined])('rejects the password %s', async (password) => {
+    const players = createPlayers()
+    await expect(players.login('Ana', password)).rejects.toThrow('entre 8 y 64')
     expect(players.current()).toBeNull()
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createGameHttpAdapter } from './http/GameHttpAdapter.js'
-import { createPlayerHttpAdapter } from './http/PlayerHttpAdapter.js'
+import { createAuthenticationHttpAdapter } from './http/AuthenticationHttpAdapter.js'
 import { createMockGameAdapter } from './mock/MockGameAdapter.js'
 import { createLocalRoomAdapter } from './local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from './local/LocalHistoryAdapter.js'
@@ -15,74 +15,88 @@ const response = (status, body) => ({ ok: status < 400, status, json: async () =
 describe('GameHttpAdapter', () => {
   it('sends the game-service contract', async () => {
     const fetchFn = vi.fn(async () => response(200, { id: 'g1' }))
-    const games = createGameHttpAdapter('/api/games', fetchFn)
+    const games = createGameHttpAdapter({ token: () => 'jwt', fetchFn })
     await games.create(ana, bob)
     await games.get('g1')
     await games.move('g1', 'a', 'e2', 'e4')
     await games.resign('g1', 'b')
+    expect(fetchFn.mock.calls.every(([, options]) => options.headers.Authorization === 'Bearer jwt')).toBe(true)
     expect(fetchFn.mock.calls.map(([url, options]) => [url, options.method, options.body])).toEqual([
       ['/api/games', 'POST', JSON.stringify({ whitePlayer: ana, blackPlayer: bob })],
       ['/api/games/g1', 'GET', undefined],
-      ['/api/games/g1/moves', 'POST', JSON.stringify({ playerId: 'a', from: 'e2', to: 'e4' })],
-      ['/api/games/g1/resign', 'POST', JSON.stringify({ playerId: 'b' })],
+      ['/api/games/g1/moves', 'POST', JSON.stringify({ from: 'e2', to: 'e4' })],
+      ['/api/games/g1/resign', 'POST', '{}'],
     ])
   })
 
   it('turns error bodies into errors with status', async () => {
-    const games = createGameHttpAdapter('/api/games', async () => response(422, { status: 422, message: 'Invalid move e2-e5' }))
+    const games = createGameHttpAdapter({ fetchFn: async () => response(422, { status: 422, message: 'Invalid move e2-e5' }) })
     await expect(games.move('g1', 'a', 'e2', 'e5')).rejects.toMatchObject({ status: 422, message: 'Invalid move e2-e5' })
   })
 
+  it('tells that the session has expired', async () => {
+    const games = createGameHttpAdapter({ fetchFn: async () => response(401, { message: 'Invalid or expired token.' }) })
+    await expect(games.resign('g1', 'a')).rejects.toMatchObject({ status: 401, message: expect.stringContaining('sesión ha caducado') })
+  })
+
   it('reports a backend that is down', async () => {
-    const games = createGameHttpAdapter('/api/games', async () => { throw new TypeError('Failed to fetch') })
+    const games = createGameHttpAdapter({ fetchFn: async () => { throw new TypeError('Failed to fetch') } })
     await expect(games.get('g1')).rejects.toMatchObject({ status: 503 })
   })
 
   it('reports a service that is down behind the gateway', async () => {
-    const games = createGameHttpAdapter('/api/games', async () => response(502, {}))
+    const games = createGameHttpAdapter({ fetchFn: async () => response(502, {}) })
     await expect(games.get('g1')).rejects.toMatchObject({ status: 503, message: expect.stringContaining('game-service') })
   })
 
   it('survives error responses without a JSON body', async () => {
-    const games = createGameHttpAdapter('/api/games', async () => ({ ok: false, status: 500, json: async () => { throw new Error('no json') } }))
+    const games = createGameHttpAdapter({ fetchFn: async () => ({ ok: false, status: 500, json: async () => { throw new Error('no json') } }) })
     await expect(games.get('g1')).rejects.toMatchObject({ status: 500, message: 'Error 500' })
   })
 })
 
-describe('PlayerHttpAdapter', () => {
-  const stored = { id: 'uuid-1', username: 'Ana', createdAt: '2026-12-16T19:00:00Z' }
+describe('AuthenticationHttpAdapter', () => {
+  const opened = { token: 'jwt', player: { id: 'uuid-1', username: 'Ana' } }
   const setup = (...responses) => {
     const fetchFn = vi.fn()
     responses.forEach((next) => fetchFn.mockResolvedValueOnce(next))
-    return { fetchFn, identity: createPlayerHttpAdapter(createPlayerSession(createMemoryStorage()), '/api/players', fetchFn) }
+    const storage = createMemoryStorage()
+    const session = createPlayerSession(storage)
+    return { fetchFn, storage, session, identity: createAuthenticationHttpAdapter(session, { fetchFn }) }
   }
 
-  it('registers a new username and remembers the player of the service', async () => {
-    const { fetchFn, identity } = setup(response(201, stored))
-    expect(await identity.enter('Ana')).toEqual({ id: 'uuid-1', name: 'Ana' })
-    expect(fetchFn.mock.calls.map(([url, options]) => [url, options.method, options.body])).toEqual([
-      ['/api/players', 'POST', JSON.stringify({ username: 'Ana' })],
-    ])
+  it.each(['register', 'login'])('can %s and remembers the player and the token, not the password', async (action) => {
+    const { fetchFn, storage, session, identity } = setup(response(200, opened))
+    expect(await identity[action]('Ana', 'correct-horse')).toEqual({ id: 'uuid-1', name: 'Ana' })
+    const [url, options] = fetchFn.mock.calls[0]
+    expect([url, options.method, options.body]).toEqual([`/api/auth/${action}`, 'POST', JSON.stringify({ username: 'Ana', password: 'correct-horse' })])
     expect(identity.current()).toEqual({ id: 'uuid-1', name: 'Ana' })
+    expect(session.token()).toBe('jwt')
+    expect(storage.getItem('chess.session')).not.toContain('correct-horse')
     identity.forget()
+    expect([identity.current(), session.token()]).toEqual([null, null])
+  })
+
+  it('explains the errors of each action', async () => {
+    const { identity } = setup(response(409, { message: 'taken' }), response(401, { message: 'invalid' }), response(400, { message: 'bad data' }))
+    await expect(identity.register('Ana', 'x')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('ya está en uso') })
+    await expect(identity.login('Ana', 'x')).rejects.toMatchObject({ status: 401, message: 'Usuario o contraseña incorrectos.' })
+    await expect(identity.login('Ana', 'x')).rejects.toMatchObject({ status: 400, message: 'bad data' })
     expect(identity.current()).toBeNull()
   })
 
-  it('recovers the player when the username is already registered', async () => {
-    const { fetchFn, identity } = setup(response(409, { status: 409, message: 'taken' }), response(200, stored))
-    expect(await identity.enter('ANA')).toEqual({ id: 'uuid-1', name: 'Ana' })
-    expect(fetchFn.mock.calls[1]).toEqual(['/api/players?username=ANA', { method: 'GET' }])
-  })
-
-  it('reports other errors without remembering anybody', async () => {
-    const { identity } = setup(response(400, { status: 400, message: 'Invalid username' }))
-    await expect(identity.enter('x')).rejects.toMatchObject({ status: 400, message: 'Invalid username' })
-    expect(identity.current()).toBeNull()
+  it('checks whether the session is still valid', async () => {
+    const { fetchFn, identity } = setup(response(200, opened), response(200, {}), response(401, {}), response(503, {}))
+    await identity.login('Ana', 'correct-horse')
+    expect(await identity.isStillValid()).toBe(true)
+    expect(fetchFn.mock.calls[1]).toEqual(['/api/auth/me', { method: 'GET', headers: { Authorization: 'Bearer jwt' } }])
+    expect(await identity.isStillValid()).toBe(false)
+    expect(await identity.isStillValid()).toBe(true)
   })
 
   it('names the service that is down', async () => {
-    const identity = createPlayerHttpAdapter(createPlayerSession(createMemoryStorage()), '/api/players', async () => { throw new TypeError('Failed to fetch') })
-    await expect(identity.enter('Ana')).rejects.toMatchObject({ status: 503, message: expect.stringContaining('player-service') })
+    const { identity } = setup(response(502, {}))
+    await expect(identity.login('Ana', 'x')).rejects.toMatchObject({ status: 503, message: expect.stringContaining('authentication-service') })
   })
 })
 
@@ -179,7 +193,7 @@ describe('LocalHistoryAdapter and SessionPlayerAdapter', () => {
   it('remembers the player of the tab', async () => {
     const identity = createSessionPlayerAdapter(createPlayerSession(createMemoryStorage()), () => 'p1')
     expect(identity.current()).toBeNull()
-    expect(await identity.enter('Ana')).toEqual({ id: 'p1', name: 'Ana' })
+    expect(await identity.login('Ana', 'any-password')).toEqual({ id: 'p1', name: 'Ana' })
     expect(identity.current()).toEqual({ id: 'p1', name: 'Ana' })
     identity.forget()
     expect(identity.current()).toBeNull()

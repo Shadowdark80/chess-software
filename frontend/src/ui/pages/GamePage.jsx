@@ -5,7 +5,7 @@ import MoveList from '../components/MoveList.jsx'
 import StatusBanner from '../components/StatusBanner.jsx'
 import ConfirmButton from '../components/ConfirmButton.jsx'
 import { useServices } from '../servicesContext.js'
-import { useToast } from '../hooks/toastContext.js'
+import { useErrorHandler } from '../hooks/useErrorHandler.js'
 import { navigate } from '../hooks/useHashRoute.js'
 import { usePolling } from '../hooks/usePolling.js'
 import { capturedPieces, parseBoard } from '../../architecture/domain/board.js'
@@ -13,22 +13,22 @@ import { opposite } from '../../architecture/domain/notation.js'
 import { describeStatus } from '../../architecture/domain/status.js'
 
 /** A live game: polls game-service every second and sends the player's moves. */
-export default function GamePage({ route, player }) {
+export default function GamePage({ route, player, onSessionExpired }) {
   const { games } = useServices()
-  const toast = useToast()
+  const onError = useErrorHandler(onSessionExpired)
   const [game, setGame] = useState(null)
 
   usePolling(() => games.load(route.gameId).then(setGame).catch((error) => {
     if (error.status !== 404) return
-    toast(error)
+    onError(error)
     navigate('/')
   }), 1000, game?.status !== 'FINISHED')
 
   if (!game) return <div className="loading" role="status"><span className="pulse" />Cargando partida…</div>
-  return <LiveGame game={game} player={player} onChange={setGame} games={games} toast={toast} />
+  return <LiveGame game={game} player={player} onChange={setGame} games={games} onError={onError} />
 }
 
-function LiveGame({ game, player, onChange, games, toast }) {
+function LiveGame({ game, player, onChange, games, onError }) {
   const [selected, setSelected] = useState(null)
   const [pending, setPending] = useState(false)
   const myColor = games.colorOf(game, player)
@@ -40,7 +40,7 @@ function LiveGame({ game, player, onChange, games, toast }) {
 
   const send = (action) => {
     setPending(true)
-    action().then(onChange).catch(toast).finally(() => {
+    action().then(onChange).catch(onError).finally(() => {
       setPending(false)
       setSelected(null)
     })
