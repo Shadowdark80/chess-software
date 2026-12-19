@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { applyMove, boardAfter, capturedPieces, initialBoard, isDarkSquare, parseBoard, squaresFor, toApiBoard } from './board.js'
 import { describePiece, glyphOf, movePairs, opposite, resultText, winnerOf } from './notation.js'
 import { describeStatus } from './status.js'
+import { isValidPassword } from './password.js'
 import { isValidUsername } from './username.js'
 
 const game = (overrides = {}) => ({ status: 'IN_PROGRESS', turn: 'WHITE', moves: [], ...overrides })
@@ -95,6 +96,13 @@ describe('username', () => {
   it('follows the same rule as player-service', () => {
     expect(['Ana', 'bob_99', 'La-Dama', 'a'.repeat(20)].every(isValidUsername)).toBe(true)
     expect(['ab', 'a'.repeat(21), 'José', 'Ana López', 'ana!', ''].some(isValidUsername)).toBe(false)
+  })
+})
+
+describe('password', () => {
+  it('follows the same rule as authentication-service', () => {
+    expect(['12345678', 'x'.repeat(64)].every(isValidPassword)).toBe(true)
+    expect(['', '1234567', 'x'.repeat(65)].some(isValidPassword)).toBe(false)
   })
 })
 
