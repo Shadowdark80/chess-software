@@ -20,6 +20,8 @@ services:
         condition: service_healthy
       authentication-service:
         condition: service_healthy
+      room-service:
+        condition: service_healthy
     networks: [chess]
     restart: unless-stopped
 
@@ -143,6 +145,47 @@ services:
     networks: [chess]
     restart: unless-stopped
 
+  # Salas con código: cuando entra el rival, pide a game-service que cree la partida.
+  room-service:
+    build: ./backend/room-service
+    environment:
+      PORT: 8083
+      DB_URL: jdbc:postgresql://room-db:5432/${ROOM_DB_NAME:?Copia .env.example a .env}
+      DB_USER: ${ROOM_DB_USER:?Copia .env.example a .env}
+      DB_PASSWORD: ${ROOM_DB_PASSWORD:?Copia .env.example a .env}
+      GAME_SERVICE_URL: http://game-service:8080
+      TOKEN_SECRET: ${TOKEN_SECRET:?Copia .env.example a .env y pon un TOKEN_SECRET de al menos 32 caracteres}
+    depends_on:
+      room-db:
+        condition: service_healthy
+      game-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8083/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    networks: [chess]
+    restart: unless-stopped
+
+  # Base de datos propia de room-service.
+  room-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${ROOM_DB_NAME:?Copia .env.example a .env}
+      POSTGRES_USER: ${ROOM_DB_USER:?Copia .env.example a .env}
+      POSTGRES_PASSWORD: ${ROOM_DB_PASSWORD:?Copia .env.example a .env}
+    volumes:
+      - room-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [chess]
+    restart: unless-stopped
+
 networks:
   chess:
 
@@ -150,3 +193,4 @@ volumes:
   game-db-data:
   player-db-data:
   auth-db-data:
+  room-db-data:
