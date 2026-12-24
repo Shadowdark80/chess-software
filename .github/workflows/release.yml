@@ -24,6 +24,7 @@ jobs:
           - { image: game-service, folder: backend/game-service }
           - { image: player-service, folder: backend/player-service }
           - { image: authentication-service, folder: backend/authentication-service }
+          - { image: room-service, folder: backend/room-service }
           - { image: frontend, folder: frontend }
     steps:
       - uses: actions/checkout@v7

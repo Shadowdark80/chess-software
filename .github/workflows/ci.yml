@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [game-service, player-service, authentication-service]
+        service: [game-service, player-service, authentication-service, room-service]
     defaults:
       run:
         working-directory: backend/${{ matrix.service }}
@@ -80,6 +80,22 @@ jobs:
             --data '{"username":"ci_player","password":"ci-password"}' http://localhost/api/auth/register
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST http://localhost/api/games)
           test "$status" = 401
+      - name: Check that two players meet in a room through nginx
+        run: |
+          token() {
+            curl --fail --silent --show-error --data "{\"username\":\"$1\",\"password\":\"ci-password\"}" \
+              http://localhost/api/auth/register | jq --raw-output .token
+          }
+          host=$(token ci_host)
+          guest=$(token ci_guest)
+          code=$(curl --fail --silent --show-error --request POST --header "Authorization: Bearer $host" \
+            http://localhost/api/rooms | jq --raw-output .code)
+          curl --fail --silent --show-error http://localhost/api/rooms | jq --exit-status "any(.code == \"$code\")"
+          curl --fail --silent --show-error --request POST --header "Authorization: Bearer $guest" \
+            "http://localhost/api/rooms/$code/join" | jq --exit-status '.status == "PLAYING" and .gameId != null'
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST \
+            --header "Authorization: Bearer $guest" "http://localhost/api/rooms/$code/join")
+          test "$status" = 409
       - name: Show the logs if something failed
         if: failure()
         run: docker compose logs
