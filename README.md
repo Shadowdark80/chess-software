@@ -10,10 +10,14 @@ A system of rooms to play chess between two people: project for Software Enginee
 | game-service: game logic (Java 26 + Javalin + PostgreSQL) | `backend/game-service/` | [backend/game-service/README.md](backend/game-service/README.md) |
 | player-service: player profiles (Java 26 + Javalin + PostgreSQL) | `backend/player-service/` | [backend/player-service/README.md](backend/player-service/README.md) |
 | authentication-service: credentials, login and tokens (Java 26 + Javalin + PostgreSQL) | `backend/authentication-service/` | [backend/authentication-service/README.md](backend/authentication-service/README.md) |
+| room-service: rooms with a shareable code (Java 26 + Javalin + PostgreSQL) | `backend/room-service/` | [backend/room-service/README.md](backend/room-service/README.md) |
 | Gateway and load balancing | `nginx/nginx.conf` | this README |
 
 ```
 browser ──► nginx :80 ──┬─► frontend (nginx serving the static files)
+                        ├─► /api/rooms ───► room-service ──────────────► room-db (PostgreSQL)
+                        │                         │ creates the game when the rival joins
+                        │                         ▼
                         ├─► /api/games ───► game-service (N replicas) ─► game-db (PostgreSQL)
                         ├─► /api/players ─► player-service ────────────► player-db (PostgreSQL)
                         │                         ▲
@@ -30,7 +34,7 @@ Each microservice has one responsibility and its own database; they only share d
 | `game-service` | Game rules: moves, turns, check, checkmate, stalemate, resignation | `game-db` | `/api/games` | game-service | Done (v1.0.0) |
 | `player-service` | Public player profile: unique username (no passwords) | `player-db` | `/api/players` | player-service | Done |
 | `authentication-service` | Credentials (hashed passwords), login and tokens | `auth-db` | `/api/auth` | authentication-service | Done |
-| `room-service` | Putting players in touch: rooms with a shareable code | `room-db` | `/api/rooms` | ≈ matches-service (matchmaking) | Pending (rooms live in the browser for now) |
+| `room-service` | Putting players in touch: rooms with a shareable code | `room-db` | `/api/rooms` | ≈ matches-service (matchmaking) | Done |
 | `history-service` | Persistent record of finished games and replay | `history-db` | `/api/history` | ≈ register-service (game records) | Pending (history lives in the browser for now) |
 | `realtime-service` | WebSocket notifications (optional) | none | `/ws` | — | Optional, later |
 
@@ -48,8 +52,11 @@ Each microservice has one responsibility and its own database; they only share d
 | authentication-service | `POST /api/auth/register` | Create an account (`{"username":"Ana","password":"..."}`); it also creates the player profile |
 | authentication-service | `POST /api/auth/login` | Log in and get a token |
 | authentication-service | `GET /api/auth/me` with `Authorization: Bearer <token>` | Who the token belongs to |
+| room-service | `POST /api/rooms` | Open a room with a 5-character code (needs a token) |
+| room-service | `GET /api/rooms`, `GET /api/rooms/{code}` | Rooms waiting for a rival, one room |
+| room-service | `POST /api/rooms/{code}/join`, `POST /api/rooms/{code}/close` | Join (creates the game in game-service) or close a room (need a token) |
 
-The frontend logs in through authentication-service and sends the token in `Authorization: Bearer <token>`. game-service checks its signature with the shared `TOKEN_SECRET` and takes the player from it, so nobody can move for somebody else.
+The frontend logs in through authentication-service and sends the token in `Authorization: Bearer <token>`. game-service and room-service check its signature with the shared `TOKEN_SECRET` and take the player from it, so nobody can move, open or join a room for somebody else.
 
 Every error returns `{"status": <code>, "message": "<reason>"}`. The full contract of each service is in its own README.
 
@@ -69,11 +76,11 @@ cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 docker compose up --build -d
 ```
 
-Open **http://localhost** and create an account. To play against yourself, open a second tab and create another one.
+Open **http://localhost** and create an account. To play against yourself, open a second tab (each tab keeps its own session), create another account and join the room with its code.
 
 | Service | What it is | Port on your computer |
 |---|---|---|
-| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service, `/api/players` to player-service and `/api/auth` to authentication-service | `NGINX_PORT` (80) |
+| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service, `/api/players` to player-service, `/api/auth` to authentication-service and `/api/rooms` to room-service | `NGINX_PORT` (80) |
 | `frontend` | The built React application | none (internal network only) |
 | `game-service` | Games microservice | none |
 | `game-db` | game-service's own PostgreSQL, with the `game-db-data` volume | none |
@@ -81,6 +88,8 @@ Open **http://localhost** and create an account. To play against yourself, open 
 | `player-db` | player-service's own PostgreSQL, with the `player-db-data` volume | none |
 | `authentication-service` | Accounts and tokens microservice | none |
 | `auth-db` | authentication-service's own PostgreSQL, with the `auth-db-data` volume | none |
+| `room-service` | Rooms microservice | none |
+| `room-db` | room-service's own PostgreSQL, with the `room-db-data` volume | none |
 
 Only nginx publishes a port. Everything else talks over the internal `chess` network, using each service name as host.
 
@@ -125,7 +134,8 @@ After changing the code, run `docker compose up --build -d` again.
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `games` / `chess` / … | game-service database |
 | `PLAYER_DB_NAME` / `PLAYER_DB_USER` / `PLAYER_DB_PASSWORD` | `players` / `chess` / … | player-service database |
 | `AUTH_DB_NAME` / `AUTH_DB_USER` / `AUTH_DB_PASSWORD` | `credentials` / `chess` / … | authentication-service database |
-| `TOKEN_SECRET` | 32+ random characters | Key that signs the tokens (authentication-service) and checks them (game-service). Neither starts without it |
+| `ROOM_DB_NAME` / `ROOM_DB_USER` / `ROOM_DB_PASSWORD` | `rooms` / `chess` / … | room-service database |
+| `TOKEN_SECRET` | 32+ random characters | Key that signs the tokens (authentication-service) and checks them (game-service, room-service). None of them starts without it |
 | `TOKEN_TTL_MINUTES` | `120` | How long a token is valid |
 | `HISTORY_SERVICE_URL` | empty | Will be filled in when history-service exists |
 
@@ -137,7 +147,7 @@ Two GitHub Actions workflows, in `.github/workflows/`:
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `ci.yml` | On each push to `develop1` or `master`, and on pull requests to `master` | Tests the three microservices in parallel and saves their JaCoCo reports; runs ESLint, the tests and the build of the frontend; then starts the whole system with Docker Compose and checks it through nginx |
+| `ci.yml` | On each push to `develop1` or `master`, and on pull requests to `master` | Tests the four microservices in parallel and saves their JaCoCo reports; runs ESLint, the tests and the build of the frontend; then starts the whole system with Docker Compose and checks it through nginx, including two players meeting in a room |
 | `release.yml` | When a tag like `v2.1.0` is pushed | Runs the same checks, publishes the Docker images in GitHub Container Registry with the version as their tag, and creates the GitHub release with the jars |
 
 If any check fails, nothing is published. The text of a release comes from `.github/releases/<tag>.md` if that file exists; otherwise GitHub generates it.

@@ -7,6 +7,7 @@
         <option value="$PROJECT_DIR$/backend/game-service/pom.xml" />
         <option value="$PROJECT_DIR$/backend/player-service/pom.xml" />
         <option value="$PROJECT_DIR$/backend/authentication-service/pom.xml" />
+        <option value="$PROJECT_DIR$/backend/room-service/pom.xml" />
       </list>
     </option>
   </component>
