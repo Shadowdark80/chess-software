@@ -26,18 +26,19 @@ src
 │   │   └── domain.test.js
 │   ├── ports/                        contracts documented with JSDoc
 │   │   ├── GameServicePort.js        game-service: create, get, move, resign
-│   │   ├── RoomServicePort.js        rooms: create, join, find, listWaiting
+│   │   ├── RoomServicePort.js        rooms: create, join, close, find, listWaiting
 │   │   ├── PlayerIdentityPort.js     player of the tab: current, register, login, isStillValid, forget
 │   │   └── HistoryPort.js            finished games: save, list, get
 │   └── application/                  interaction use cases; they only know the ports
 │       ├── playerUseCases.js         create an account, log in, leave
-│       ├── roomUseCases.js           create a room, join with a code, open rooms
+│       ├── roomUseCases.js           create, join with a code, close, open rooms
 │       ├── gameUseCases.js           load, move and resign; archives the game when it ends
 │       ├── historyUseCases.js        list and replay games
 │       └── application.test.js
 ├── infrastructure/
 │   └── adapters/                     implementations of the ports
-│       ├── http/                     GameHttpAdapter (/api/games), AuthenticationHttpAdapter (/api/auth), httpClient
+│       ├── http/                     GameHttpAdapter (/api/games), AuthenticationHttpAdapter (/api/auth),
+│       │                             RoomHttpAdapter (/api/rooms), httpClient
 │       ├── mock/MockGameAdapter.js   in-memory double of game-service (tests and demo mode)
 │       ├── local/                    LocalRoomAdapter, LocalHistoryAdapter, SessionPlayerAdapter, playerSession, storageMap
 │       ├── serviceError.js           error with the status code (400, 404, 409, 422, 503)
@@ -72,16 +73,25 @@ Dependencies go in one direction only:
 - After a reload the session is checked with `GET /api/auth/me`. If it has expired, there or in the middle of a game, the tab goes back to the login, and after logging in it returns to the same game.
 - A token in `sessionStorage` can be read by any script running in the page, so the app loads no third-party scripts.
 
+### Rooms
+
+`RoomHttpAdapter` talks to `room-service` with the player's token: it opens a room (`POST /api/rooms`), lists the open ones, joins (`POST /api/rooms/{code}/join`) and closes (`POST /api/rooms/{code}/close`). room-service creates the game when the rival joins, so rooms work between different computers.
+
+- The host waits on the room page, which asks for the room every second (polling) and enters the game as soon as it has a `gameId`. If the room is closed, it goes back home.
+- A player only has one room waiting at a time: while it waits, *Crear sala nueva* becomes *Volver a tu sala* (back to your room).
+- The errors of room-service (unknown or malformed code, own room, room taken, game-service down) are shown in Spanish.
+
+In demo mode (`VITE_USE_MOCK=true`), `LocalRoomAdapter` does the same in `localStorage`, shared by the tabs of one browser.
+
 ### Services that do not exist yet
 
-`room-service` and `history-service` are still pending. Meanwhile, their ports have local adapters:
+`history-service` is still pending. Meanwhile, its port has a local adapter:
 
 | Port | Current adapter | Behaviour |
 |---|---|---|
-| `RoomServicePort` | `LocalRoomAdapter` | Rooms are stored in `localStorage`, which all browser tabs share. When the rival joins, it creates the game in game-service (host plays white), just as room-service will |
 | `HistoryPort` | `LocalHistoryAdapter` | Stores the finished games this browser has seen |
 
-To connect each service, it is enough to write its HTTP adapter in `src/infrastructure/adapters/http/` and swap it in `main.jsx`.
+To connect it, it is enough to write its HTTP adapter in `src/infrastructure/adapters/http/` and swap it in `main.jsx`.
 
 The game is refreshed by calling `GET /api/games/{id}` every second (polling), until `realtime-service` exists with WebSocket.
 
@@ -100,13 +110,14 @@ cp .env.example .env        # optional
 |---|---|---|
 | `backend/player-service` | 8081 | `PORT=8081` |
 | `backend/authentication-service` | 8082 | `TOKEN_SECRET=<32+ characters>` |
+| `backend/room-service` | 8083 | `TOKEN_SECRET=<the same value>` |
 | `backend/game-service` | 8080 | `TOKEN_SECRET=<the same value>` |
 
 ```bash
 npm run dev                 # http://localhost:5173
 ```
 
-Vite forwards `/api/auth` to `VITE_AUTH_TARGET` and the rest of `/api` to `VITE_API_TARGET`, so there are no CORS problems. In production nginx does that forwarding.
+Vite forwards `/api/auth` to `VITE_AUTH_TARGET`, `/api/rooms` to `VITE_ROOMS_TARGET` and the rest of `/api` to `VITE_API_TARGET`, so there are no CORS problems. In production nginx does that forwarding.
 
 **Without the backend (demo mode).** Games are simulated in the browser and chess rules are not checked:
 
@@ -118,7 +129,7 @@ $env:VITE_USE_MOCK="true"; npm run dev    # PowerShell
 ### Simulating two players
 
 1. Open `http://localhost:5173`, choose **Crear cuenta** (create account), type a username and a password, and click **Crear sala nueva** (create a new room). You will see the code.
-2. Open **another tab** with the same address, create another account and join with the code, or click *Unirse* (join) in the list of open rooms.
+2. Open **another tab** with the same address (each tab keeps its own session), create another account and join with the code, or click *Unirse* (join) in the list of open rooms.
 3. The first tab plays white and the second plays black, with the board flipped. To move, click one of your pieces and then the destination square.
 
 ## Environment variables
@@ -127,6 +138,7 @@ $env:VITE_USE_MOCK="true"; npm run dev    # PowerShell
 |---|---|---|
 | `VITE_API_TARGET` | `http://localhost:8080` | Target of the `/api` proxy in development (game-service) |
 | `VITE_AUTH_TARGET` | `http://localhost:8082` | Target of the `/api/auth` proxy in development (authentication-service) |
+| `VITE_ROOMS_TARGET` | `http://localhost:8083` | Target of the `/api/rooms` proxy in development (room-service) |
 | `VITE_USE_MOCK` | `false` | `true` uses the in-browser doubles instead of the microservices |
 
 ## Scripts

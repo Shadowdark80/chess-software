@@ -4,6 +4,7 @@ import './ui/styles/global.css'
 import App from './ui/App.jsx'
 import { ServicesContext } from './ui/servicesContext.js'
 import { createGameHttpAdapter } from './infrastructure/adapters/http/GameHttpAdapter.js'
+import { createRoomHttpAdapter } from './infrastructure/adapters/http/RoomHttpAdapter.js'
 import { createAuthenticationHttpAdapter } from './infrastructure/adapters/http/AuthenticationHttpAdapter.js'
 import { createMockGameAdapter } from './infrastructure/adapters/mock/MockGameAdapter.js'
 import { createLocalRoomAdapter } from './infrastructure/adapters/local/LocalRoomAdapter.js'
@@ -28,7 +29,7 @@ const historyPort = createLocalHistoryAdapter()
 const services = {
   mode: useMock ? 'mock' : 'http',
   players: createPlayerUseCases(playerIdentity),
-  rooms: createRoomUseCases(createLocalRoomAdapter(gameService)),
+  rooms: createRoomUseCases(useMock ? createLocalRoomAdapter(gameService) : createRoomHttpAdapter({ token: session.token })),
   games: createGameUseCases(gameService, historyPort),
   history: createHistoryUseCases(historyPort),
 }

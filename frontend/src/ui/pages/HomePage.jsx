@@ -24,7 +24,9 @@ export default function HomePage({ player, onSessionExpired }) {
       setBusy(false)
     }
   }
-  const create = () => run(async () => navigate(`/room/${(await rooms.create(player)).code}`))
+  const ownRoom = waiting.find((room) => room.host.id === player.id)
+  // A player only has one room waiting at a time: the button takes them back to it.
+  const create = () => run(async () => navigate(`/room/${(ownRoom ?? await rooms.create(player)).code}`))
   const join = (roomCode) => run(async () => navigate(`/game/${(await rooms.join(roomCode, player)).gameId}`))
 
   return (
@@ -39,7 +41,7 @@ export default function HomePage({ player, onSessionExpired }) {
           <span className="card__icon" aria-hidden="true">＋</span>
           <h2>Crear sala</h2>
           <p className="muted">Te damos un código de 5 letras. Compártelo con tu rival y jugarás con blancas.</p>
-          <button type="button" className="button button--primary button--wide" onClick={create} disabled={busy}>Crear sala nueva</button>
+          <button type="button" className="button button--primary button--wide" onClick={create} disabled={busy}>{ownRoom ? `Volver a tu sala ${ownRoom.code}` : 'Crear sala nueva'}</button>
         </article>
 
         <article className="card card--feature">

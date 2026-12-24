@@ -67,6 +67,11 @@ describe('rooms and games', () => {
     await expect(rooms.join('  ', bob)).rejects.toThrow('código')
   })
 
+  it('closes a room', async () => {
+    const room = await rooms.create(ana)
+    expect(await rooms.close(room.code, ana)).toMatchObject({ status: 'CLOSED' })
+  })
+
   it('lists rooms waiting for a rival', async () => {
     const room = await rooms.create(ana)
     expect((await rooms.listWaiting()).map((waiting) => waiting.code)).toEqual([room.code])

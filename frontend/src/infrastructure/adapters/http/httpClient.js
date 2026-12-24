@@ -1,6 +1,7 @@
 import { serviceError } from '../serviceError.js'
 
-// What nginx or the Vite proxy answer when the microservice behind them is down.
+// What nginx or the Vite proxy answer when the microservice behind them is down. A microservice can
+// also answer 502 itself (room-service, when game-service fails), but then with a JSON message.
 const GATEWAY_ERRORS = [502, 503, 504]
 const SESSION_EXPIRED = 'Tu sesión ha caducado. Vuelve a iniciar sesión.'
 
@@ -14,8 +15,8 @@ export function createHttpClient({ baseUrl, serviceName, token = () => null, fet
 
   return async (path, body) => {
     const response = await fetchFn(`${baseUrl}${path}`, optionsFor(body, token())).catch(() => { throw unavailable() })
-    if (GATEWAY_ERRORS.includes(response.status)) throw unavailable()
     const payload = await response.json().catch(() => ({}))
+    if (GATEWAY_ERRORS.includes(response.status) && !payload.message) throw unavailable()
     if (!response.ok) throw serviceError(response.status, messageOf(response.status, payload))
     return payload
   }

@@ -1,26 +1,37 @@
 import { useState } from 'react'
 import { useServices } from '../servicesContext.js'
+import { useErrorHandler } from '../hooks/useErrorHandler.js'
 import { useToast } from '../hooks/toastContext.js'
 import { navigate } from '../hooks/useHashRoute.js'
 import { usePolling } from '../hooks/usePolling.js'
 
+const CLOSED = { tone: 'info', title: 'Sala cerrada', message: 'Esa sala ya no está disponible.' }
+
 /** The host waits here, with the code to share, until the rival joins and the game exists. */
-export default function RoomPage({ route }) {
+export default function RoomPage({ route, player, onSessionExpired }) {
   const { rooms } = useServices()
   const toast = useToast()
+  const onError = useErrorHandler(onSessionExpired)
   const [room, setRoom] = useState(null)
   const [copied, setCopied] = useState(false)
+
+  const leave = (reason) => {
+    toast(reason)
+    navigate('/')
+  }
 
   usePolling(async () => {
     try {
       const found = await rooms.find(route.code)
       setRoom(found)
       if (found.gameId) navigate(`/game/${found.gameId}`)
+      if (found.status === 'CLOSED') leave(CLOSED)
     } catch (error) {
-      toast(error)
-      navigate('/')
+      leave(error)
     }
   }, 1000)
+
+  const close = () => rooms.close(route.code, player).then(() => navigate('/')).catch(onError)
 
   const copy = async () => {
     await navigator.clipboard?.writeText(route.code)
@@ -40,8 +51,11 @@ export default function RoomPage({ route }) {
         <span className="pulse" aria-hidden="true" />
         <span>{room?.guest ? `${room.guest.name} se ha unido…` : 'Esperando a que se una tu rival'}</span>
       </div>
-      <p className="hint">Tu rival entra en «Unirse con código». Para probarlo solo, abre otra pestaña de este navegador.</p>
-      <a className="button button--quiet" href="#/">Volver al inicio</a>
+      <p className="hint">Tu rival entra en «Unirse con código». Puede hacerlo desde otro ordenador o, para probarlo solo, desde otra pestaña con otra cuenta.</p>
+      <div className="game__actions">
+        <button type="button" className="button button--ghost-danger" onClick={close} disabled={!room || room.status !== 'WAITING'}>Cerrar sala</button>
+        <a className="button button--quiet" href="#/">Volver al inicio</a>
+      </div>
     </section>
   )
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createGameHttpAdapter } from './http/GameHttpAdapter.js'
 import { createAuthenticationHttpAdapter } from './http/AuthenticationHttpAdapter.js'
+import { createRoomHttpAdapter } from './http/RoomHttpAdapter.js'
 import { createMockGameAdapter } from './mock/MockGameAdapter.js'
 import { createLocalRoomAdapter } from './local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from './local/LocalHistoryAdapter.js'
@@ -145,6 +146,41 @@ describe('MockGameAdapter', () => {
   })
 })
 
+describe('RoomHttpAdapter', () => {
+  it('sends the room-service contract with the token', async () => {
+    const fetchFn = vi.fn(async () => response(200, { code: 'ABC23' }))
+    const rooms = createRoomHttpAdapter({ token: () => 'jwt', fetchFn })
+    await rooms.create(ana)
+    await rooms.join(' abc23 ', bob)
+    await rooms.close('ABC23', ana)
+    await rooms.find('abc23')
+    await rooms.listWaiting()
+    expect(fetchFn.mock.calls.every(([, options]) => options.headers.Authorization === 'Bearer jwt')).toBe(true)
+    expect(fetchFn.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      ['/api/rooms', 'POST'], ['/api/rooms/ABC23/join', 'POST'], ['/api/rooms/ABC23/close', 'POST'],
+      ['/api/rooms/ABC23', 'GET'], ['/api/rooms', 'GET'],
+    ])
+  })
+
+  it('explains the errors of room-service in Spanish', async () => {
+    const answers = [
+      response(404, { message: 'Room ZZZZZ does not exist.' }), response(400, { message: 'Invalid room code' }),
+      response(409, { message: 'Room ABC23 is not waiting for a rival' }), response(409, { message: 'You already have room ABC23 waiting for a rival.' }),
+      response(409, { message: 'This is your own room: share the code' }), response(502, { message: 'game-service is not available.' }),
+      response(500, { message: 'Unexpected error.' }),
+    ]
+    const fetchFn = vi.fn(async () => answers.shift())
+    const rooms = createRoomHttpAdapter({ fetchFn })
+    await expect(rooms.find('ZZZZZ')).rejects.toMatchObject({ status: 404, message: 'No existe ninguna sala con ese código.' })
+    await expect(rooms.find('ab')).rejects.toMatchObject({ status: 400, message: expect.stringContaining('5 letras') })
+    await expect(rooms.join('ABC23', bob)).rejects.toMatchObject({ status: 409, message: 'Esa sala ya no está esperando rival.' })
+    await expect(rooms.create(ana)).rejects.toMatchObject({ status: 409, message: 'Ya tienes la sala ABC23 esperando rival.' })
+    await expect(rooms.join('ABC23', ana)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('es tuya') })
+    await expect(rooms.join('ABC23', bob)).rejects.toMatchObject({ status: 502, message: expect.stringContaining('partidas no responde') })
+    await expect(rooms.listWaiting()).rejects.toMatchObject({ status: 500, message: 'Unexpected error.' })
+  })
+})
+
 describe('LocalRoomAdapter', () => {
   const setup = () => {
     const games = createMockGameAdapter({ newId: () => 'g1' })
@@ -157,7 +193,7 @@ describe('LocalRoomAdapter', () => {
   it('creates a room with a 5 character code', async () => {
     const room = await setup().create(ana)
     expect(room.code).toMatch(/^[A-Z2-9]{5}$/)
-    expect(room).toMatchObject({ host: ana, guest: null, gameId: null })
+    expect(room).toMatchObject({ host: ana, guest: null, status: 'WAITING', gameId: null })
   })
 
   it('creates the game when the guest joins', async () => {
@@ -165,7 +201,7 @@ describe('LocalRoomAdapter', () => {
     const { code } = await rooms.create(ana)
     expect(await rooms.listWaiting()).toHaveLength(1)
     const joined = await rooms.join(code.toLowerCase(), bob)
-    expect(joined).toMatchObject({ guest: bob, gameId: 'g1' })
+    expect(joined).toMatchObject({ guest: bob, status: 'PLAYING', gameId: 'g1' })
     expect(await rooms.find(code)).toEqual(joined)
     expect(await rooms.listWaiting()).toEqual([])
   })
@@ -177,6 +213,16 @@ describe('LocalRoomAdapter', () => {
     await expect(rooms.join(code, ana)).rejects.toMatchObject({ status: 409 })
     await rooms.join(code, bob)
     await expect(rooms.join(code, { id: 'c', name: 'Carla' })).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('lets only the host close a waiting room', async () => {
+    const rooms = setup()
+    const { code } = await rooms.create(ana)
+    await expect(rooms.close(code, bob)).rejects.toMatchObject({ status: 403 })
+    expect(await rooms.close(code, ana)).toMatchObject({ status: 'CLOSED' })
+    expect(await rooms.listWaiting()).toEqual([])
+    await expect(rooms.close(code, ana)).rejects.toMatchObject({ status: 409 })
+    await expect(rooms.join(code, bob)).rejects.toMatchObject({ status: 409 })
   })
 })
 
