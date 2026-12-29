@@ -6,7 +6,6 @@ import software.ulpgc.chess.game.architecture.model.Move;
 import software.ulpgc.chess.game.architecture.model.PieceColor;
 import software.ulpgc.chess.game.architecture.model.Player;
 import software.ulpgc.chess.game.architecture.ports.in.GameService;
-import software.ulpgc.chess.game.architecture.ports.out.GameFinishedPublisher;
 import software.ulpgc.chess.game.architecture.ports.out.GameRepositoryPort;
 
 import java.time.Clock;
@@ -16,15 +15,15 @@ import java.util.function.Supplier;
 
 public class GameUseCase implements GameService {
     private final GameRepositoryPort repository;
-    private final GameFinishedPublisher publisher;
+    private final GameFinishedObservable gameFinished;
     private final Supplier<String> idGenerator;
     private final Clock clock;
     private final MoveValidator validator;
     private final GameReferee referee;
 
-    public GameUseCase(GameRepositoryPort repository, GameFinishedPublisher publisher, Supplier<String> idGenerator, Clock clock) {
+    public GameUseCase(GameRepositoryPort repository, GameFinishedObservable gameFinished, Supplier<String> idGenerator, Clock clock) {
         this.repository = repository;
-        this.publisher = publisher;
+        this.gameFinished = gameFinished;
         this.idGenerator = idGenerator;
         this.clock = clock;
         MovementRule movements = new PieceMovements();
@@ -71,7 +70,7 @@ public class GameUseCase implements GameService {
 
     private Game store(Game game) {
         repository.save(game);
-        Optional.of(game).filter(Game::isFinished).ifPresent(publisher::publish);
+        Optional.of(game).filter(Game::isFinished).ifPresent(gameFinished::notifyGameFinished);
         return game;
     }
 }

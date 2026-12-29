@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import software.ulpgc.chess.game.architecture.domain.GameFinishedObservable;
 import software.ulpgc.chess.game.architecture.domain.GameUseCase;
 import software.ulpgc.chess.game.architecture.model.Game;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.InMemoryGameRepository;
@@ -31,12 +32,18 @@ class GameHttpServerTest {
 
     @BeforeEach
     void start() {
-        server = new GameHttpServer(new GameUseCase(new InMemoryGameRepository(), published::add, () -> "g1", Clock.systemUTC()), GameHttpServerTest::fakeVerifier, gson).start(0);
+        server = new GameHttpServer(new GameUseCase(new InMemoryGameRepository(), gameFinished(), () -> "g1", Clock.systemUTC()), GameHttpServerTest::fakeVerifier, gson).start(0);
     }
 
     /** In these tests the token is the player id itself. */
     private static Optional<String> fakeVerifier(String token) {
         return Optional.of(token).filter(id -> !id.equals("expired"));
+    }
+
+    private GameFinishedObservable gameFinished() {
+        GameFinishedObservable gameFinished = new GameFinishedObservable();
+        gameFinished.subscribe(published::add);
+        return gameFinished;
     }
 
     @AfterEach

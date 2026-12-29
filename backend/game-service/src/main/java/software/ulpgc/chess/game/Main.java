@@ -1,11 +1,11 @@
 package software.ulpgc.chess.game;
 
 import com.google.gson.Gson;
+import software.ulpgc.chess.game.architecture.domain.GameFinishedObservable;
 import software.ulpgc.chess.game.architecture.domain.GameUseCase;
-import software.ulpgc.chess.game.architecture.ports.out.GameFinishedPublisher;
 import software.ulpgc.chess.game.architecture.ports.out.GameRepositoryPort;
-import software.ulpgc.chess.game.infrastructure.adapters.history.HttpGameFinishedPublisher;
-import software.ulpgc.chess.game.infrastructure.adapters.history.LoggingGameFinishedPublisher;
+import software.ulpgc.chess.game.infrastructure.adapters.history.HistoryServiceListener;
+import software.ulpgc.chess.game.infrastructure.adapters.history.LoggingGameFinishedListener;
 import software.ulpgc.chess.game.infrastructure.adapters.http.GameHttpServer;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.Database;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.InMemoryGameRepository;
@@ -21,7 +21,7 @@ public class Main {
     private static final Gson GSON = new Gson();
 
     public static void main(String[] args) {
-        GameUseCase games = new GameUseCase(repository(), publisher(), () -> UUID.randomUUID().toString(), Clock.systemUTC());
+        GameUseCase games = new GameUseCase(repository(), gameFinished(), () -> UUID.randomUUID().toString(), Clock.systemUTC());
         new GameHttpServer(games, new JwtTokenVerifier(tokenSecret(), Clock.systemUTC()), GSON).start(Integer.parseInt(env("PORT").orElse("8080")));
     }
 
@@ -36,10 +36,11 @@ public class Main {
                 .orElseGet(InMemoryGameRepository::new);
     }
 
-    private static GameFinishedPublisher publisher() {
-        return env("HISTORY_SERVICE_URL")
-                .<GameFinishedPublisher>map(url -> new HttpGameFinishedPublisher(url, HttpClient.newHttpClient(), GSON))
-                .orElseGet(LoggingGameFinishedPublisher::new);
+    private static GameFinishedObservable gameFinished() {
+        GameFinishedObservable gameFinished = new GameFinishedObservable();
+        gameFinished.subscribe(new LoggingGameFinishedListener());
+        env("HISTORY_SERVICE_URL").ifPresent(url -> gameFinished.subscribe(new HistoryServiceListener(url, HttpClient.newHttpClient(), GSON)));
+        return gameFinished;
     }
 
     private static Optional<String> env(String name) {
