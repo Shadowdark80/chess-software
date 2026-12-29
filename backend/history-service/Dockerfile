@@ -1,0 +1,16 @@
+# Etapa 1: compila el servicio y genera un jar ejecutable con sus dependencias
+FROM maven:3.9-eclipse-temurin-26 AS build
+WORKDIR /app
+COPY pom.xml .
+RUN mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline
+COPY src ./src
+RUN mvn -B -q package -DskipTests
+
+# Etapa 2: solo el JRE y el jar
+FROM eclipse-temurin:26-jre-alpine
+WORKDIR /app
+COPY --from=build /app/target/history-service.jar history-service.jar
+ENV PORT=8084
+EXPOSE 8084
+HEALTHCHECK --interval=10s --timeout=3s --retries=5 CMD wget -qO- http://localhost:8084/health || exit 1
+ENTRYPOINT ["java", "-jar", "history-service.jar"]
