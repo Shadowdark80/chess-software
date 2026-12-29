@@ -22,6 +22,8 @@ services:
         condition: service_healthy
       room-service:
         condition: service_healthy
+      history-service:
+        condition: service_healthy
     networks: [chess]
     restart: unless-stopped
 
@@ -37,7 +39,8 @@ services:
       DB_URL: jdbc:postgresql://game-db:5432/${POSTGRES_DB:?Copia .env.example a .env}
       DB_USER: ${POSTGRES_USER:?Copia .env.example a .env}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?Copia .env.example a .env}
-      HISTORY_SERVICE_URL: ${HISTORY_SERVICE_URL:-}
+      # Each finished game is sent here (Observer GameFinishedListener). Empty: only logged.
+      HISTORY_SERVICE_URL: ${HISTORY_SERVICE_URL-http://history-service:8084}
       TOKEN_SECRET: ${TOKEN_SECRET:?Copia .env.example a .env y pon un TOKEN_SECRET de al menos 32 caracteres}
     depends_on:
       game-db:
@@ -186,6 +189,44 @@ services:
     networks: [chess]
     restart: unless-stopped
 
+  # Archive of finished games: game-service sends them, the frontend lists and replays them.
+  # No published port, and nginx only lets GET through: the POST is only reachable inside this network.
+  history-service:
+    build: ./backend/history-service
+    environment:
+      PORT: 8084
+      DB_URL: jdbc:postgresql://history-db:5432/${HISTORY_DB_NAME:?Copia .env.example a .env}
+      DB_USER: ${HISTORY_DB_USER:?Copia .env.example a .env}
+      DB_PASSWORD: ${HISTORY_DB_PASSWORD:?Copia .env.example a .env}
+    depends_on:
+      history-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8084/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    networks: [chess]
+    restart: unless-stopped
+
+  # Base de datos propia de history-service.
+  history-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${HISTORY_DB_NAME:?Copia .env.example a .env}
+      POSTGRES_USER: ${HISTORY_DB_USER:?Copia .env.example a .env}
+      POSTGRES_PASSWORD: ${HISTORY_DB_PASSWORD:?Copia .env.example a .env}
+    volumes:
+      - history-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [chess]
+    restart: unless-stopped
+
 networks:
   chess:
 
@@ -194,3 +235,4 @@ volumes:
   player-db-data:
   auth-db-data:
   room-db-data:
+  history-db-data:
