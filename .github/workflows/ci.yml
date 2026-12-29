@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [game-service, player-service, authentication-service, room-service]
+        service: [game-service, player-service, authentication-service, room-service, history-service]
     defaults:
       run:
         working-directory: backend/${{ matrix.service }}
@@ -96,6 +96,29 @@ jobs:
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' --request POST \
             --header "Authorization: Bearer $guest" "http://localhost/api/rooms/$code/join")
           test "$status" = 409
+      - name: Check that a finished game reaches the history and that the history is read only
+        run: |
+          token() {
+            curl --fail --silent --show-error --data "{\"username\":\"$1\",\"password\":\"ci-password\"}" \
+              http://localhost/api/auth/register | jq --raw-output .token
+          }
+          host=$(token ci_history_host)
+          guest=$(token ci_history_guest)
+          room=$(curl --fail --silent --show-error --request POST --header "Authorization: Bearer $host" http://localhost/api/rooms)
+          code=$(echo "$room" | jq --raw-output .code)
+          host_id=$(echo "$room" | jq --raw-output .host.id)
+          game=$(curl --fail --silent --show-error --request POST --header "Authorization: Bearer $guest" \
+            "http://localhost/api/rooms/$code/join" | jq --raw-output .gameId)
+          curl --fail --silent --show-error --request POST --header "Authorization: Bearer $host" \
+            "http://localhost/api/games/$game/resign" | jq --exit-status '.status == "FINISHED"'
+          # game-service sends the game asynchronously: give it a few seconds.
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors \
+            "http://localhost/api/history/games/$game" | jq --exit-status '.result.reason == "RESIGNATION"'
+          curl --fail --silent --show-error "http://localhost/api/history/games?playerId=$host_id" \
+            | jq --exit-status "any(.id == \"$game\")"
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Content-Type: application/json' \
+            --data '{"id":"forged","status":"FINISHED"}' http://localhost/api/history/games)
+          test "$status" = 403
       - name: Show the logs if something failed
         if: failure()
         run: docker compose logs
