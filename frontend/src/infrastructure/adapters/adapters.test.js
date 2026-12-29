@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createGameHttpAdapter } from './http/GameHttpAdapter.js'
 import { createAuthenticationHttpAdapter } from './http/AuthenticationHttpAdapter.js'
 import { createRoomHttpAdapter } from './http/RoomHttpAdapter.js'
+import { createHistoryHttpAdapter } from './http/HistoryHttpAdapter.js'
 import { createMockGameAdapter } from './mock/MockGameAdapter.js'
 import { createLocalRoomAdapter } from './local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from './local/LocalHistoryAdapter.js'
@@ -178,6 +179,39 @@ describe('RoomHttpAdapter', () => {
     await expect(rooms.join('ABC23', ana)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('es tuya') })
     await expect(rooms.join('ABC23', bob)).rejects.toMatchObject({ status: 502, message: expect.stringContaining('partidas no responde') })
     await expect(rooms.listWaiting()).rejects.toMatchObject({ status: 500, message: 'Unexpected error.' })
+  })
+})
+
+describe('HistoryHttpAdapter', () => {
+  const archived = { id: 'g1', whitePlayer: ana, blackPlayer: bob, result: { outcome: 'BLACK_WINS', reason: 'CHECKMATE' },
+    moves: [], startedAt: '2026-12-26T10:00:00Z', finishedAt: '2026-12-26T10:01:00Z' }
+
+  it('lists the games of the connected player with the names of game-service', async () => {
+    const fetchFn = vi.fn(async () => response(200, [archived]))
+    const history = createHistoryHttpAdapter({ playerId: () => 'a b', fetchFn })
+    expect(await history.list()).toEqual([{ ...archived, status: 'FINISHED', createdAt: archived.startedAt, updatedAt: archived.finishedAt }])
+    expect(fetchFn.mock.calls[0][0]).toBe('/api/history/games?playerId=a%20b')
+    await createHistoryHttpAdapter({ fetchFn }).list()
+    expect(fetchFn.mock.calls[1][0]).toBe('/api/history/games')
+    await history.save(archived)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits a moment for a game that has just finished', async () => {
+    const answers = [response(404, { message: 'Game g1 is not in the history.' }), response(200, archived)]
+    const fetchFn = vi.fn(async () => answers.shift())
+    const history = createHistoryHttpAdapter({ fetchFn, retryDelayMs: 1 })
+    expect((await history.get('g1')).updatedAt).toBe(archived.finishedAt)
+    expect(fetchFn.mock.calls.map(([url]) => url)).toEqual(['/api/history/games/g1', '/api/history/games/g1'])
+  })
+
+  it('explains in Spanish a game that never arrives, and passes on other errors', async () => {
+    const fetchFn = vi.fn(async () => response(404, { message: 'Game g9 is not in the history.' }))
+    const history = createHistoryHttpAdapter({ fetchFn, retries: 2, retryDelayMs: 1 })
+    await expect(history.get('g9')).rejects.toMatchObject({ status: 404, message: expect.stringContaining('aún no está en el historial') })
+    expect(fetchFn).toHaveBeenCalledTimes(3)
+    const down = createHistoryHttpAdapter({ fetchFn: vi.fn(async () => { throw new TypeError('Failed to fetch') }) })
+    await expect(down.get('g1')).rejects.toMatchObject({ status: 503, message: expect.stringContaining('history-service') })
   })
 })
 

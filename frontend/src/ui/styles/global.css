@@ -336,6 +336,7 @@ button.move-list__move:hover { background: var(--surface-3); }
 .replay__slider { flex: 1; accent-color: var(--accent); }
 
 /* ---------- History ---------- */
+.history__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .history__list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .history-item { display: flex; flex-direction: column; gap: 6px; height: 100%; transition: transform 180ms ease, border-color 180ms ease; }
 .history-item:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }

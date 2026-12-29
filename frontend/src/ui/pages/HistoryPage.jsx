@@ -1,17 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useServices } from '../servicesContext.js'
+import { useToast } from '../hooks/toastContext.js'
 import { resultText, winnerOf } from '../../architecture/domain/notation.js'
 
 const DATE = new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium', timeStyle: 'short' })
 
-/** Finished games this browser has seen, newest first. */
+/** Finished games of the connected player, newest first. */
 export default function HistoryPage() {
   const { history } = useServices()
+  const toast = useToast()
   const [games, setGames] = useState(null)
 
+  const load = useCallback(() => history.list().then(setGames).catch((error) => {
+    toast(error)
+    setGames([])
+  }), [history, toast])
+
   useEffect(() => {
-    history.list().then(setGames)
-  }, [history])
+    load()
+  }, [load])
 
   return (
     <section className="history">
@@ -19,6 +26,10 @@ export default function HistoryPage() {
         <p className="eyebrow">Historial</p>
         <h1 className="title">Partidas terminadas</h1>
       </header>
+      <div className="history__toolbar">
+        <p className="muted">Una partida recién terminada puede tardar unos segundos en aparecer.</p>
+        <button type="button" className="button button--quiet" onClick={load}>Actualizar</button>
+      </div>
       {games?.length === 0 && <p className="card muted empty">Aún no has terminado ninguna partida. Cuando acabe una, aparecerá aquí para que puedas repetirla.</p>}
       <ul className="history__list">
         {games?.map((game) => <HistoryItem key={game.id} game={game} />)}

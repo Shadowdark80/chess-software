@@ -5,6 +5,7 @@ import App from './ui/App.jsx'
 import { ServicesContext } from './ui/servicesContext.js'
 import { createGameHttpAdapter } from './infrastructure/adapters/http/GameHttpAdapter.js'
 import { createRoomHttpAdapter } from './infrastructure/adapters/http/RoomHttpAdapter.js'
+import { createHistoryHttpAdapter } from './infrastructure/adapters/http/HistoryHttpAdapter.js'
 import { createAuthenticationHttpAdapter } from './infrastructure/adapters/http/AuthenticationHttpAdapter.js'
 import { createMockGameAdapter } from './infrastructure/adapters/mock/MockGameAdapter.js'
 import { createLocalRoomAdapter } from './infrastructure/adapters/local/LocalRoomAdapter.js'
@@ -24,7 +25,7 @@ const gameService = useMock
   ? createMockGameAdapter({ games: createStorageMap(localStorage, 'chess.mock-games') })
   : createGameHttpAdapter({ token: session.token })
 const playerIdentity = useMock ? createSessionPlayerAdapter(session) : createAuthenticationHttpAdapter(session)
-const historyPort = createLocalHistoryAdapter()
+const historyPort = useMock ? createLocalHistoryAdapter() : createHistoryHttpAdapter({ playerId: () => session.current()?.id })
 
 const services = {
   mode: useMock ? 'mock' : 'http',

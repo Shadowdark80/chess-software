@@ -38,7 +38,7 @@ src
 ├── infrastructure/
 │   └── adapters/                     implementations of the ports
 │       ├── http/                     GameHttpAdapter (/api/games), AuthenticationHttpAdapter (/api/auth),
-│       │                             RoomHttpAdapter (/api/rooms), httpClient
+│       │                             RoomHttpAdapter (/api/rooms), HistoryHttpAdapter (/api/history), httpClient
 │       ├── mock/MockGameAdapter.js   in-memory double of game-service (tests and demo mode)
 │       ├── local/                    LocalRoomAdapter, LocalHistoryAdapter, SessionPlayerAdapter, playerSession, storageMap
 │       ├── serviceError.js           error with the status code (400, 404, 409, 422, 503)
@@ -83,15 +83,16 @@ Dependencies go in one direction only:
 
 In demo mode (`VITE_USE_MOCK=true`), `LocalRoomAdapter` does the same in `localStorage`, shared by the tabs of one browser.
 
-### Services that do not exist yet
+### History (history-service)
 
-`history-service` is still pending. Meanwhile, its port has a local adapter:
+`HistoryHttpAdapter` implements `HistoryPort` over history-service:
 
-| Port | Current adapter | Behaviour |
-|---|---|---|
-| `HistoryPort` | `LocalHistoryAdapter` | Stores the finished games this browser has seen |
+- The *Historial* page lists the finished games of the connected player (`GET /api/history/games?playerId=…`), the same in every browser, and the replay page loads one game with its moves (`GET /api/history/games/{id}`).
+- `save` does nothing: game-service archives each game itself when it ends.
+- That happens a moment after the last move, so when *Ver repetición* is opened right away and the game is not there yet, the adapter asks again for about three seconds before saying so. The history page has an *Actualizar* (refresh) button and says that a game that has just finished may take a few seconds to appear.
+- The errors are shown in Spanish, also when history-service is stopped.
 
-To connect it, it is enough to write its HTTP adapter in `src/infrastructure/adapters/http/` and swap it in `main.jsx`.
+Games kept in `localStorage` by earlier versions (key `chess.history`) are **not migrated** to history-service: they stay in that browser and are no longer shown. In demo mode (`VITE_USE_MOCK=true`), `LocalHistoryAdapter` is still used and stores the games this browser saw finish.
 
 The game is refreshed by calling `GET /api/games/{id}` every second (polling), until `realtime-service` exists with WebSocket.
 
@@ -104,20 +105,21 @@ npm install
 cp .env.example .env        # optional
 ```
 
-**With the backend.** Start these three services, and then the frontend:
+**With the backend.** Start these services, and then the frontend:
 
 | Service | Port | Environment variables to set |
 |---|---|---|
 | `backend/player-service` | 8081 | `PORT=8081` |
 | `backend/authentication-service` | 8082 | `TOKEN_SECRET=<32+ characters>` |
 | `backend/room-service` | 8083 | `TOKEN_SECRET=<the same value>` |
-| `backend/game-service` | 8080 | `TOKEN_SECRET=<the same value>` |
+| `backend/game-service` | 8080 | `TOKEN_SECRET=<the same value>`, `HISTORY_SERVICE_URL=http://localhost:8084` |
+| `backend/history-service` | 8084 | none (in memory without `DB_URL`) |
 
 ```bash
 npm run dev                 # http://localhost:5173
 ```
 
-Vite forwards `/api/auth` to `VITE_AUTH_TARGET`, `/api/rooms` to `VITE_ROOMS_TARGET` and the rest of `/api` to `VITE_API_TARGET`, so there are no CORS problems. In production nginx does that forwarding.
+Vite forwards `/api/auth` to `VITE_AUTH_TARGET`, `/api/rooms` to `VITE_ROOMS_TARGET`, `/api/history` to `VITE_HISTORY_TARGET` and the rest of `/api` to `VITE_API_TARGET`, so there are no CORS problems. In production nginx does that forwarding.
 
 **Without the backend (demo mode).** Games are simulated in the browser and chess rules are not checked:
 
@@ -139,6 +141,7 @@ $env:VITE_USE_MOCK="true"; npm run dev    # PowerShell
 | `VITE_API_TARGET` | `http://localhost:8080` | Target of the `/api` proxy in development (game-service) |
 | `VITE_AUTH_TARGET` | `http://localhost:8082` | Target of the `/api/auth` proxy in development (authentication-service) |
 | `VITE_ROOMS_TARGET` | `http://localhost:8083` | Target of the `/api/rooms` proxy in development (room-service) |
+| `VITE_HISTORY_TARGET` | `http://localhost:8084` | Target of the `/api/history` proxy in development (history-service) |
 | `VITE_USE_MOCK` | `false` | `true` uses the in-browser doubles instead of the microservices |
 
 ## Scripts

@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api/auth': forwardTo(env.VITE_AUTH_TARGET || 'http://localhost:8082'),
         '/api/rooms': forwardTo(env.VITE_ROOMS_TARGET || 'http://localhost:8083'),
+        '/api/history': forwardTo(env.VITE_HISTORY_TARGET || 'http://localhost:8084'),
         '/api': forwardTo(env.VITE_API_TARGET || 'http://localhost:8080'),
       },
     },
