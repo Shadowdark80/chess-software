@@ -12,11 +12,11 @@ software.ulpgc.chess.game
 ├── architecture                      standard Java only, does not know infrastructure
 │   ├── model                         Game, Board, BoardFactory, Move, Piece, Player, Coordinates,
 │   │                                 File, Rank, PieceColor, PieceType, GameStatus, GameResult
-│   ├── domain                        GameUseCase (use case), MoveValidator, GameReferee,
-│   │                                 KingSafety, PieceMovements, PawnMovement, MovementRule
+│   ├── domain                        GameUseCase (use case), GameFinishedObservable, MoveValidator,
+│   │                                 GameReferee, KingSafety, PieceMovements, PawnMovement, MovementRule
 │   ├── ports
 │   │   ├── in                        GameService
-│   │   └── out                       GameRepositoryPort, GameFinishedPublisher, TokenVerifier
+│   │   └── out                       GameRepositoryPort, GameFinishedListener, TokenVerifier
 │   └── dtos                          CreateGameRequest, MoveRequest, GameResponse,
 │                                     MoveDto, PlayerDto, ErrorResponse
 └── infrastructure/adapters
@@ -24,14 +24,30 @@ software.ulpgc.chess.game
     │                                 ErrorHandler (Javalin + Gson)
     ├── persistence                   JdbcGameRepository (PostgreSQL), InMemoryGameRepository,
     │                                 Database, SchemaMigration, JdbcGameReader, JdbcGameWriter
-    ├── history                       HttpGameFinishedPublisher, LoggingGameFinishedPublisher
+    ├── history                       HistoryServiceListener, LoggingGameFinishedListener
     └── security                      JwtTokenVerifier
 ```
 
 - Dependencies go from `infrastructure` to `architecture`, never the other way round.
-- `GameUseCase` only knows the ports, so any adapter can be replaced by a test double. The tests use `InMemoryGameRepository` and a publisher that is a lambda.
+- `GameUseCase` only knows the ports, so any adapter can be replaced by a test double. The tests use `InMemoryGameRepository` and listeners that are lambdas.
 - **Strategy and OCP:** each piece type has its `MovementRule` in a `Map<PieceType, MovementRule>`. Adding a rule does not require touching a `switch`.
 - **Immutability:** `Game` and `Board` are records. Each move returns a new game.
+
+### Observer: who is told when a game ends
+
+When a move ends the game (checkmate or stalemate) or a player resigns, other parts of the system must know: today history-service and the log, tomorrow perhaps realtime-service. The use case must not depend on any of them, so this is the **Observer** pattern of the course:
+
+| Role in the pattern | Class | Where |
+|---|---|---|
+| Observer (the update interface) | `GameFinishedListener` with `onGameFinished(Game)` | `architecture/ports/out` |
+| Observable (keeps the list and notifies) | `GameFinishedObservable` with `subscribe`, `unsubscribe` and `notifyGameFinished` | `architecture/domain` |
+| Concrete observers | `HistoryServiceListener` (sends the game to history-service), `LoggingGameFinishedListener` (writes it in the log) | `infrastructure/adapters/history` |
+
+- `GameUseCase` receives the observable and calls `notifyGameFinished` once, after saving a game that has just finished. It does not know which listeners exist.
+- `Main` subscribes them: the log always, and the history-service listener only if `HISTORY_SERVICE_URL` is set. Adding a new observer means writing a class and one line in `Main`, without touching the use case (**OCP**).
+- The observable only depends on the interface (**DIP**), which avoids a circular reference between the game and whoever observes it.
+- Listeners are notified in the order they subscribed. If one throws an exception, it is logged and the next ones are still notified; the move that finished the game is not affected.
+- The method is called `notifyGameFinished` and not `notifyAll`, which already exists in `Object` with another meaning.
 
 ## HTTP contract
 
@@ -138,9 +154,9 @@ If `DB_URL` is not set, the service uses `InMemoryGameRepository`. It is useful 
 | `DB_URL` | (empty: in memory) | e.g. `jdbc:postgresql://game-db:5432/games` |
 | `DB_USER` / `DB_PASSWORD` | empty | Database credentials. They never go in the code |
 | `TOKEN_SECRET` | **required** | Key that checks the tokens: the same value as in authentication-service, at least 32 characters |
-| `HISTORY_SERVICE_URL` | (empty: log only) | e.g. `http://history-service:8080`. When a game ends, `POST {url}/api/history/games` is sent with the game's JSON |
+| `HISTORY_SERVICE_URL` | (empty: log only) | e.g. `http://history-service:8084`. When a game ends, `POST {url}/api/history/games` is sent with the game's JSON |
 
-If `history-service` does not answer, the error is logged and the game carries on. Sending is asynchronous.
+Sending is asynchronous: the player does not wait for history-service. If it does not answer or answers 5xx, `HistoryServiceListener` tries again up to 6 times, waiting 1, 2, 4, 8 and 16 s (about half a minute, enough for a restart of history-service). Repeating is safe because history-service ignores a game it already has. A 4xx answer is not repeated. If every attempt fails, the error is logged and the game carries on: it is still in game-db, but it will not appear in the history (the retries live in memory, so they are also lost if game-service itself restarts meanwhile).
 
 ## Running
 
@@ -163,13 +179,14 @@ In the full deployment, the root `docker-compose.yml` starts it together with it
 
 ## Verification
 
-There are 92 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
+There are 100 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
 - Model and the rules of each piece, with legal and illegal cases, blocking, captures, promotion, check, pinned pieces, fool's mate and stalemate.
-- The use case with in-memory doubles. It checks that the publisher is called only once when a game ends.
+- The use case with in-memory doubles. It checks that the listeners are notified only once, when a game ends by checkmate, stalemate or resignation, and that a failing or unsubscribed listener does not break the move.
+- The observable: order of notification, unsubscribing, a failing listener that does not stop the others.
 - DTO mapping.
 - The HTTP API end to end on a random port, with every route and every error code.
 - The JDBC adapter against H2 in PostgreSQL mode (tests only), including persistence after a restart.
-- The HTTP publisher against a fake server.
+- The history-service listener against a fake server: the JSON sent, retries after 5xx, no retry after 4xx, giving up after the last attempt.
 - Token verification: valid, expired, tampered, signed with another key or algorithm, and malformed.
 
 Results:

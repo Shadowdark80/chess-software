@@ -11,6 +11,7 @@ A system of rooms to play chess between two people: project for Software Enginee
 | player-service: player profiles (Java 26 + Javalin + PostgreSQL) | `backend/player-service/` | [backend/player-service/README.md](backend/player-service/README.md) |
 | authentication-service: credentials, login and tokens (Java 26 + Javalin + PostgreSQL) | `backend/authentication-service/` | [backend/authentication-service/README.md](backend/authentication-service/README.md) |
 | room-service: rooms with a shareable code (Java 26 + Javalin + PostgreSQL) | `backend/room-service/` | [backend/room-service/README.md](backend/room-service/README.md) |
+| history-service: finished games and their replay (Java 26 + Javalin + PostgreSQL) | `backend/history-service/` | [backend/history-service/README.md](backend/history-service/README.md) |
 | Gateway and load balancing | `nginx/nginx.conf` | this README |
 
 ```
@@ -19,6 +20,10 @@ browser ──► nginx :80 ──┬─► frontend (nginx serving the static f
                         │                         │ creates the game when the rival joins
                         │                         ▼
                         ├─► /api/games ───► game-service (N replicas) ─► game-db (PostgreSQL)
+                        │                         │ sends each finished game (internal network only)
+                        │                         ▼
+                        ├─► /api/history ─► history-service ───────────► history-db (PostgreSQL)
+                        │   (GET only)
                         ├─► /api/players ─► player-service ────────────► player-db (PostgreSQL)
                         │                         ▲
                         │                         │ creates the profile
@@ -35,7 +40,7 @@ Each microservice has one responsibility and its own database; they only share d
 | `player-service` | Public player profile: unique username (no passwords) | `player-db` | `/api/players` | player-service | Done |
 | `authentication-service` | Credentials (hashed passwords), login and tokens | `auth-db` | `/api/auth` | authentication-service | Done |
 | `room-service` | Putting players in touch: rooms with a shareable code | `room-db` | `/api/rooms` | ≈ matches-service (matchmaking) | Done |
-| `history-service` | Persistent record of finished games and replay | `history-db` | `/api/history` | ≈ register-service (game records) | Pending (history lives in the browser for now) |
+| `history-service` | Persistent record of finished games and replay | `history-db` | `/api/history` | ≈ register-service (game records) | Done |
 | `realtime-service` | WebSocket notifications (optional) | none | `/ws` | — | Optional, later |
 
 `room-service` keeps the name of what the statement asks for ("rooms", "codes", "connect two users"), and `history-service` the name of its data ("game history"); the table shows their equivalent in the class example.
@@ -55,10 +60,17 @@ Each microservice has one responsibility and its own database; they only share d
 | room-service | `POST /api/rooms` | Open a room with a 5-character code (needs a token) |
 | room-service | `GET /api/rooms`, `GET /api/rooms/{code}` | Rooms waiting for a rival, one room |
 | room-service | `POST /api/rooms/{code}/join`, `POST /api/rooms/{code}/close` | Join (creates the game in game-service) or close a room (need a token) |
+| history-service | `GET /api/history/games?playerId={id}` | Finished games, most recent first (of one player, or of everybody) |
+| history-service | `GET /api/history/games/{id}` | One finished game with its moves, to replay it |
+| history-service | `POST /api/history/games` | Archive a finished game. **Internal:** only game-service calls it, through the Docker network; nginx answers 403 to it |
 
 The frontend logs in through authentication-service and sends the token in `Authorization: Bearer <token>`. game-service and room-service check its signature with the shared `TOKEN_SECRET` and take the player from it, so nobody can move, open or join a room for somebody else.
 
 Every error returns `{"status": <code>, "message": "<reason>"}`. The full contract of each service is in its own README.
+
+### Events between services
+
+When a game ends (checkmate, stalemate or resignation), game-service notifies its observers (**Observer** pattern: `GameFinishedObservable` and `GameFinishedListener`, explained in the [game-service README](backend/game-service/README.md)). One of them sends the game to history-service with `POST http://history-service:8084/api/history/games`, the same JSON as `GET /api/games/{id}`. It is asynchronous and it retries for about half a minute if history-service does not answer; history-service ignores a game it already has, so a repeated message does no harm.
 
 ## Running with Docker
 
@@ -80,7 +92,7 @@ Open **http://localhost** and create an account. To play against yourself, open 
 
 | Service | What it is | Port on your computer |
 |---|---|---|
-| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service, `/api/players` to player-service, `/api/auth` to authentication-service and `/api/rooms` to room-service | `NGINX_PORT` (80) |
+| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service, `/api/players` to player-service, `/api/auth` to authentication-service, `/api/rooms` to room-service and `/api/history` (GET only) to history-service | `NGINX_PORT` (80) |
 | `frontend` | The built React application | none (internal network only) |
 | `game-service` | Games microservice | none |
 | `game-db` | game-service's own PostgreSQL, with the `game-db-data` volume | none |
@@ -90,6 +102,8 @@ Open **http://localhost** and create an account. To play against yourself, open 
 | `auth-db` | authentication-service's own PostgreSQL, with the `auth-db-data` volume | none |
 | `room-service` | Rooms microservice | none |
 | `room-db` | room-service's own PostgreSQL, with the `room-db-data` volume | none |
+| `history-service` | History microservice | none |
+| `history-db` | history-service's own PostgreSQL, with the `history-db-data` volume | none |
 
 Only nginx publishes a port. Everything else talks over the internal `chess` network, using each service name as host.
 
@@ -135,9 +149,10 @@ After changing the code, run `docker compose up --build -d` again.
 | `PLAYER_DB_NAME` / `PLAYER_DB_USER` / `PLAYER_DB_PASSWORD` | `players` / `chess` / … | player-service database |
 | `AUTH_DB_NAME` / `AUTH_DB_USER` / `AUTH_DB_PASSWORD` | `credentials` / `chess` / … | authentication-service database |
 | `ROOM_DB_NAME` / `ROOM_DB_USER` / `ROOM_DB_PASSWORD` | `rooms` / `chess` / … | room-service database |
+| `HISTORY_DB_NAME` / `HISTORY_DB_USER` / `HISTORY_DB_PASSWORD` | `history` / `chess` / … | history-service database |
 | `TOKEN_SECRET` | 32+ random characters | Key that signs the tokens (authentication-service) and checks them (game-service, room-service). None of them starts without it |
 | `TOKEN_TTL_MINUTES` | `120` | How long a token is valid |
-| `HISTORY_SERVICE_URL` | empty | Will be filled in when history-service exists |
+| `HISTORY_SERVICE_URL` | `http://history-service:8084` | Where game-service sends the finished games. Empty: they are only written in its log |
 
 The `.env` file is in `.gitignore`: credentials are never pushed to the repository.
 
@@ -147,10 +162,10 @@ Two GitHub Actions workflows, in `.github/workflows/`:
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `ci.yml` | On each push to `develop1` or `master`, and on pull requests to `master` | Tests the four microservices in parallel and saves their JaCoCo reports; runs ESLint, the tests and the build of the frontend; then starts the whole system with Docker Compose and checks it through nginx, including two players meeting in a room |
+| `ci.yml` | On each push to `develop1` or `master`, and on pull requests to `master` | Tests the five microservices in parallel and saves their JaCoCo reports; runs ESLint, the tests and the build of the frontend; then starts the whole system with Docker Compose and checks it through nginx, including two players meeting in a room, a finished game reaching the history and an outside `POST` to the history being refused |
 | `release.yml` | When a tag like `v2.1.0` is pushed | Runs the same checks, publishes the Docker images in GitHub Container Registry with the version as their tag, and creates the GitHub release with the jars |
 
-If any check fails, nothing is published. The text of a release comes from `.github/releases/<tag>.md` if that file exists; otherwise GitHub generates it.
+If any check fails, nothing is published. The text of a release comes from `.github/releases/<tag>.md` if that file exists (its first line, `# v2.2.0 – …`, is the title); otherwise GitHub generates it. Each image is pushed up to 4 times, because GitHub Container Registry sometimes refuses the first push of a new version and accepts it a moment later, and one image that fails does not cancel the others.
 
 ## Development without Docker
 
