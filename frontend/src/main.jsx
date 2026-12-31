@@ -8,6 +8,8 @@ import { createRoomHttpAdapter } from './infrastructure/adapters/http/RoomHttpAd
 import { createHistoryHttpAdapter } from './infrastructure/adapters/http/HistoryHttpAdapter.js'
 import { createAuthenticationHttpAdapter } from './infrastructure/adapters/http/AuthenticationHttpAdapter.js'
 import { createMockGameAdapter } from './infrastructure/adapters/mock/MockGameAdapter.js'
+import { createNoLiveUpdatesAdapter } from './infrastructure/adapters/mock/NoLiveUpdatesAdapter.js'
+import { createWebSocketLiveAdapter } from './infrastructure/adapters/websocket/WebSocketLiveAdapter.js'
 import { createLocalRoomAdapter } from './infrastructure/adapters/local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from './infrastructure/adapters/local/LocalHistoryAdapter.js'
 import { createSessionPlayerAdapter } from './infrastructure/adapters/local/SessionPlayerAdapter.js'
@@ -26,12 +28,13 @@ const gameService = useMock
   : createGameHttpAdapter({ token: session.token })
 const playerIdentity = useMock ? createSessionPlayerAdapter(session) : createAuthenticationHttpAdapter(session)
 const historyPort = useMock ? createLocalHistoryAdapter() : createHistoryHttpAdapter({ playerId: () => session.current()?.id })
+const live = useMock ? createNoLiveUpdatesAdapter() : createWebSocketLiveAdapter()
 
 const services = {
   mode: useMock ? 'mock' : 'http',
   players: createPlayerUseCases(playerIdentity),
-  rooms: createRoomUseCases(useMock ? createLocalRoomAdapter(gameService) : createRoomHttpAdapter({ token: session.token })),
-  games: createGameUseCases(gameService, historyPort),
+  rooms: createRoomUseCases(useMock ? createLocalRoomAdapter(gameService) : createRoomHttpAdapter({ token: session.token }), live),
+  games: createGameUseCases(gameService, historyPort, live),
   history: createHistoryUseCases(historyPort),
 }
 

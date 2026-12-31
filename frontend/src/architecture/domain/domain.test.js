@@ -4,6 +4,7 @@ import { describePiece, glyphOf, movePairs, opposite, resultText, winnerOf } fro
 import { describeStatus } from './status.js'
 import { isValidPassword } from './password.js'
 import { isValidUsername } from './username.js'
+import { newestGame, progressOf } from './progress.js'
 
 const game = (overrides = {}) => ({ status: 'IN_PROGRESS', turn: 'WHITE', moves: [], ...overrides })
 
@@ -119,5 +120,22 @@ describe('status', () => {
     expect(describeStatus(finished, 'BLACK')).toMatchObject({ tone: 'lose', detail: 'Ganan las blancas por abandono' })
     expect(describeStatus(finished, null).tone).toBe('neutral')
     expect(describeStatus(game({ status: 'FINISHED', result: { outcome: 'DRAW', reason: 'STALEMATE' } }), 'WHITE').tone).toBe('draw')
+  })
+})
+
+describe('progress', () => {
+  const at = (moves, status = 'IN_PROGRESS', id = 'g1') => ({ id, status, moves: Array(moves).fill({}) })
+
+  it('counts every move twice and the end once more', () => {
+    expect([progressOf(at(0)), progressOf(at(3)), progressOf(at(3, 'FINISHED'))]).toEqual([0, 6, 7])
+  })
+
+  it('never replaces a game with an older copy of it', () => {
+    expect(newestGame(null, at(1))).toEqual(at(1))
+    expect(newestGame(at(2), at(1))).toEqual(at(2))
+    expect(newestGame(at(2), at(3))).toEqual(at(3))
+    expect(newestGame(at(2), at(2, 'FINISHED'))).toEqual(at(2, 'FINISHED'))
+    expect(newestGame(at(2, 'FINISHED'), at(2))).toEqual(at(2, 'FINISHED'))
+    expect(newestGame(at(5), at(0, 'IN_PROGRESS', 'g2'))).toEqual(at(0, 'IN_PROGRESS', 'g2'))
   })
 })

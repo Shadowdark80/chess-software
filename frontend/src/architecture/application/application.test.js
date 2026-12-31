@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockGameAdapter } from '../../infrastructure/adapters/mock/MockGameAdapter.js'
 import { createLocalRoomAdapter } from '../../infrastructure/adapters/local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from '../../infrastructure/adapters/local/LocalHistoryAdapter.js'
@@ -102,5 +102,37 @@ describe('history replay', () => {
     expect(history.replay(archived, 2).lastMove).toMatchObject({ from: 'e7', to: 'e5' })
     expect(history.replay(archived, 99).step).toBe(2)
     expect(history.replay(archived, -5).step).toBe(0)
+  })
+})
+
+describe('live updates', () => {
+  const fakeLive = () => {
+    const watching = []
+    return { watching, watch: (channel, id, handlers) => watching.push({ channel, id, handlers }) && (() => {}) }
+  }
+
+  it('watches a game, archives it when the notice says it finished, and keeps the newest copy', async () => {
+    const live = fakeLive()
+    const historyPort = createLocalHistoryAdapter(createMemoryStorage())
+    const watched = createGameUseCases(createMockGameAdapter({ newId: () => 'g1' }), historyPort, live)
+    const received = []
+    watched.watch('g1', { onGame: (game) => received.push(game), onStatus: () => {} })
+
+    const finished = { id: 'g1', status: 'FINISHED', moves: [], whitePlayer: ana, blackPlayer: bob, result: { outcome: 'WHITE_WINS', reason: 'RESIGNATION' } }
+    live.watching[0].handlers.onData(finished)
+    await vi.waitFor(() => expect(received).toEqual([finished]))
+
+    expect(live.watching[0]).toMatchObject({ channel: 'games', id: 'g1' })
+    expect((await historyPort.list()).map((game) => game.id)).toEqual(['g1'])
+    expect(watched.newest(finished, { ...finished, status: 'IN_PROGRESS' })).toBe(finished)
+  })
+
+  it('watches a room by its code', () => {
+    const live = fakeLive()
+    const onRoom = vi.fn()
+    createRoomUseCases(createLocalRoomAdapter(createMockGameAdapter(), createMemoryStorage()), live).watch('K7MXQ', { onRoom, onStatus: () => {} })
+    live.watching[0].handlers.onData({ code: 'K7MXQ', status: 'PLAYING' })
+    expect(live.watching[0]).toMatchObject({ channel: 'rooms', id: 'K7MXQ' })
+    expect(onRoom).toHaveBeenCalledWith({ code: 'K7MXQ', status: 'PLAYING' })
   })
 })

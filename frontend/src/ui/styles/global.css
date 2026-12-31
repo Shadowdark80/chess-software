@@ -291,6 +291,9 @@ a { color: inherit; text-decoration: none; }
 .status__dot { flex: none; width: 12px; height: 12px; margin-top: 6px; border-radius: 50%; background: var(--muted); }
 .status__title { display: block; font-size: 1.15rem; }
 .status__detail { display: block; color: var(--muted); font-size: 0.9rem; }
+.live { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 0.82rem; color: var(--muted); }
+.live__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.live--on .live__dot { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
 .status--mine { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .status--mine .status__dot { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
 .status--theirs .status__dot { background: var(--info); }

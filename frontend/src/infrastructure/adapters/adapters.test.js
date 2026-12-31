@@ -4,6 +4,8 @@ import { createAuthenticationHttpAdapter } from './http/AuthenticationHttpAdapte
 import { createRoomHttpAdapter } from './http/RoomHttpAdapter.js'
 import { createHistoryHttpAdapter } from './http/HistoryHttpAdapter.js'
 import { createMockGameAdapter } from './mock/MockGameAdapter.js'
+import { createNoLiveUpdatesAdapter } from './mock/NoLiveUpdatesAdapter.js'
+import { createWebSocketLiveAdapter } from './websocket/WebSocketLiveAdapter.js'
 import { createLocalRoomAdapter } from './local/LocalRoomAdapter.js'
 import { createLocalHistoryAdapter } from './local/LocalHistoryAdapter.js'
 import { createSessionPlayerAdapter } from './local/SessionPlayerAdapter.js'
@@ -277,5 +279,77 @@ describe('LocalHistoryAdapter and SessionPlayerAdapter', () => {
     expect(identity.current()).toEqual({ id: 'p1', name: 'Ana' })
     identity.forget()
     expect(identity.current()).toBeNull()
+  })
+})
+
+describe('WebSocketLiveAdapter', () => {
+  class FakeSocket {
+    static opened = []
+    constructor(url) {
+      this.url = url
+      this.closed = false
+      FakeSocket.opened.push(this)
+    }
+    close() {
+      this.closed = true
+    }
+  }
+  const timers = []
+  const live = () => createWebSocketLiveAdapter({
+    baseUrl: 'ws://chess.test/ws', WebSocketImpl: FakeSocket, retryDelaysMs: [10, 20],
+    setTimer: (callback, delay) => timers.push({ callback, delay }) && timers.length, clearTimer: vi.fn(),
+  })
+  const notice = (data, id = 'g1', channel = 'games') => ({ data: JSON.stringify({ channel, id, event: 'GAME_UPDATED', data }) })
+
+  it('subscribes to the channel and forwards only its notices', () => {
+    FakeSocket.opened = []
+    const onData = vi.fn()
+    const onStatus = vi.fn()
+    live().watch('games', 'g 1', { onData, onStatus })
+    const [socket] = FakeSocket.opened
+    expect(socket.url).toBe('ws://chess.test/ws/games/g%201')
+
+    socket.onopen()
+    socket.onmessage(notice({ moves: [1] }, 'g 1'))
+    socket.onmessage(notice({ moves: [2] }, 'other'))
+    socket.onmessage(notice({ moves: [3] }, 'g 1', 'rooms'))
+    socket.onmessage({ data: 'not json' })
+
+    expect(onStatus).toHaveBeenCalledWith(true)
+    expect(onData.mock.calls).toEqual([[{ moves: [1] }]])
+  })
+
+  it('reconnects with growing waits after the connection drops, and stops when asked', () => {
+    FakeSocket.opened = []
+    timers.length = 0
+    const onStatus = vi.fn()
+    const stop = live().watch('rooms', 'K7MXQ', { onData: vi.fn(), onStatus })
+
+    FakeSocket.opened[0].onclose()
+    timers[0].callback()
+    FakeSocket.opened[1].onclose()
+    timers[1].callback()
+    FakeSocket.opened[2].onclose()
+    expect(timers.map((timer) => timer.delay)).toEqual([10, 20, 20])
+    expect(onStatus.mock.calls).toEqual([[false], [false], [false]])
+
+    timers[2].callback()
+    FakeSocket.opened[3].onopen()
+    FakeSocket.opened[3].onclose()
+    expect(timers[3].delay).toBe(10)
+
+    timers[3].callback()
+    stop()
+    expect(FakeSocket.opened[4].closed).toBe(true)
+    expect(FakeSocket.opened[4].onclose).toBeNull()
+  })
+
+  it('reports no live connection when the browser has no WebSocket, and so does the demo adapter', () => {
+    for (const adapter of [createWebSocketLiveAdapter({ baseUrl: 'ws://x', WebSocketImpl: null }), createNoLiveUpdatesAdapter()]) {
+      const onStatus = vi.fn()
+      const stop = adapter.watch('games', 'g1', { onData: vi.fn(), onStatus })
+      expect(onStatus).toHaveBeenCalledWith(false)
+      expect(stop).not.toThrow()
+    }
   })
 })

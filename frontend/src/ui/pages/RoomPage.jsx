@@ -1,37 +1,46 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useServices } from '../servicesContext.js'
 import { useErrorHandler } from '../hooks/useErrorHandler.js'
 import { useToast } from '../hooks/toastContext.js'
 import { navigate } from '../hooks/useHashRoute.js'
-import { usePolling } from '../hooks/usePolling.js'
+import { useLiveUpdates } from '../hooks/useLiveUpdates.js'
 
 const CLOSED = { tone: 'info', title: 'Sala cerrada', message: 'Esa sala ya no está disponible.' }
 
-/** The host waits here, with the code to share, until the rival joins and the game exists. */
+/**
+ * The host waits here, with the code to share, until the rival joins and the game exists. realtime-service tells
+ * the page at once; while that connection is not open, it asks room-service every second.
+ */
 export default function RoomPage({ route, player, onSessionExpired }) {
   const { rooms } = useServices()
   const toast = useToast()
   const onError = useErrorHandler(onSessionExpired)
   const [room, setRoom] = useState(null)
   const [copied, setCopied] = useState(false)
+  const closing = useRef(false)
 
   const leave = (reason) => {
     toast(reason)
     navigate('/')
   }
 
-  usePolling(async () => {
-    try {
-      const found = await rooms.find(route.code)
-      setRoom(found)
-      if (found.gameId) navigate(`/game/${found.gameId}`)
-      if (found.status === 'CLOSED') leave(CLOSED)
-    } catch (error) {
-      leave(error)
-    }
-  }, 1000)
+  const show = (found) => {
+    setRoom(found)
+    if (found.gameId) navigate(`/game/${found.gameId}`)
+    if (found.status === 'CLOSED' && !closing.current) leave(CLOSED)
+  }
 
-  const close = () => rooms.close(route.code, player).then(() => navigate('/')).catch(onError)
+  useLiveUpdates(
+    (onStatus) => rooms.watch(route.code, { onRoom: show, onStatus }),
+    () => rooms.find(route.code).then(show).catch(leave))
+
+  const close = () => {
+    closing.current = true
+    rooms.close(route.code, player).then(() => navigate('/')).catch((error) => {
+      closing.current = false
+      onError(error)
+    })
+  }
 
   const copy = async () => {
     await navigator.clipboard?.writeText(route.code)

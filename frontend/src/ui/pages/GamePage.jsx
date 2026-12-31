@@ -7,28 +7,35 @@ import ConfirmButton from '../components/ConfirmButton.jsx'
 import { useServices } from '../servicesContext.js'
 import { useErrorHandler } from '../hooks/useErrorHandler.js'
 import { navigate } from '../hooks/useHashRoute.js'
-import { usePolling } from '../hooks/usePolling.js'
+import { useLiveUpdates } from '../hooks/useLiveUpdates.js'
 import { capturedPieces, parseBoard } from '../../architecture/domain/board.js'
 import { opposite } from '../../architecture/domain/notation.js'
 import { describeStatus } from '../../architecture/domain/status.js'
 
-/** A live game: polls game-service every second and sends the player's moves. */
+/**
+ * A live game. The rival's moves arrive through realtime-service; while that connection is not open, the page
+ * asks game-service every second. An older copy of the game never replaces a newer one.
+ */
 export default function GamePage({ route, player, onSessionExpired }) {
   const { games } = useServices()
   const onError = useErrorHandler(onSessionExpired)
   const [game, setGame] = useState(null)
+  const apply = (incoming) => setGame((current) => games.newest(current, incoming))
 
-  usePolling(() => games.load(route.gameId).then(setGame).catch((error) => {
-    if (error.status !== 404) return
-    onError(error)
-    navigate('/')
-  }), 1000, game?.status !== 'FINISHED')
+  const live = useLiveUpdates(
+    (onStatus) => games.watch(route.gameId, { onGame: apply, onStatus }),
+    () => games.load(route.gameId).then(apply).catch((error) => {
+      if (error.status !== 404) return
+      onError(error)
+      navigate('/')
+    }),
+    game?.status !== 'FINISHED')
 
   if (!game) return <div className="loading" role="status"><span className="pulse" />Cargando partida…</div>
-  return <LiveGame game={game} player={player} onChange={setGame} games={games} onError={onError} />
+  return <LiveGame game={game} player={player} onChange={apply} games={games} onError={onError} live={live} />
 }
 
-function LiveGame({ game, player, onChange, games, onError }) {
+function LiveGame({ game, player, onChange, games, onError, live }) {
   const [selected, setSelected] = useState(null)
   const [pending, setPending] = useState(false)
   const myColor = games.colorOf(game, player)
@@ -69,6 +76,12 @@ function LiveGame({ game, player, onChange, games, onError }) {
 
       <aside className="game__side">
         <StatusBanner status={describeStatus(game, myColor)} />
+        {game.status === 'IN_PROGRESS' && (
+          <p className={`live live--${live ? 'on' : 'off'}`} role="status">
+            <span className="live__dot" aria-hidden="true" />
+            {live ? 'En directo' : 'Sin conexión en directo: se actualiza cada segundo'}
+          </p>
+        )}
         <div className="card card--tight">
           <div className="section-title"><h2>Movimientos</h2><span className="muted">{game.moves.length}</span></div>
           <MoveList moves={game.moves} />
