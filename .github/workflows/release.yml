@@ -28,6 +28,7 @@ jobs:
           - { image: authentication-service, folder: backend/authentication-service }
           - { image: room-service, folder: backend/room-service }
           - { image: history-service, folder: backend/history-service }
+          - { image: realtime-service, folder: backend/realtime-service }
           - { image: frontend, folder: frontend }
     steps:
       - uses: actions/checkout@v7
