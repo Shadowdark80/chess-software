@@ -149,7 +149,7 @@ After each move:
 
 **Not implemented** (known limits): castling, en passant, choosing the promotion piece, threefold repetition, the 50-move rule, draw by agreement and clocks.
 
-**Real time:** the service does not push notifications. Until `realtime-service` exists, the frontend checks the state with `GET /api/games/{id}` (polling).
+**Real time:** every change of a game is sent to `realtime-service` (see *Observer*), which pushes it to the browsers over WebSocket. Without it, the frontend checks the state with `GET /api/games/{id}` every second (polling).
 
 ## Persistence
 
