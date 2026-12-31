@@ -20,12 +20,18 @@ public class RoomUseCase implements RoomService {
     private final GameDirectoryPort games;
     private final RoomCodeGenerator codes;
     private final Clock clock;
+    private final RoomUpdatedObservable roomUpdated;
 
     public RoomUseCase(RoomRepositoryPort rooms, GameDirectoryPort games, RoomCodeGenerator codes, Clock clock) {
+        this(rooms, games, codes, clock, new RoomUpdatedObservable());
+    }
+
+    public RoomUseCase(RoomRepositoryPort rooms, GameDirectoryPort games, RoomCodeGenerator codes, Clock clock, RoomUpdatedObservable roomUpdated) {
         this.rooms = rooms;
         this.games = games;
         this.codes = codes;
         this.clock = clock;
+        this.roomUpdated = roomUpdated;
     }
 
     @Override
@@ -50,6 +56,7 @@ public class RoomUseCase implements RoomService {
     public Room close(String code, Player host) {
         Room closed = find(code).closedBy(host);
         rooms.update(closed);
+        roomUpdated.notifyRoomUpdated(closed);
         return closed;
     }
 
@@ -68,6 +75,7 @@ public class RoomUseCase implements RoomService {
         try {
             Room playing = joined.playing(games.createGame(joined.host(), joined.guest(), guestToken));
             rooms.update(playing);
+            roomUpdated.notifyRoomUpdated(playing);
             return playing;
         } catch (RuntimeException gameNotCreated) {
             rooms.update(waiting);
