@@ -16,14 +16,21 @@ import java.util.function.Supplier;
 public class GameUseCase implements GameService {
     private final GameRepositoryPort repository;
     private final GameFinishedObservable gameFinished;
+    private final GameUpdatedObservable gameUpdated;
     private final Supplier<String> idGenerator;
     private final Clock clock;
     private final MoveValidator validator;
     private final GameReferee referee;
 
     public GameUseCase(GameRepositoryPort repository, GameFinishedObservable gameFinished, Supplier<String> idGenerator, Clock clock) {
+        this(repository, gameFinished, new GameUpdatedObservable(), idGenerator, clock);
+    }
+
+    public GameUseCase(GameRepositoryPort repository, GameFinishedObservable gameFinished, GameUpdatedObservable gameUpdated,
+                       Supplier<String> idGenerator, Clock clock) {
         this.repository = repository;
         this.gameFinished = gameFinished;
+        this.gameUpdated = gameUpdated;
         this.idGenerator = idGenerator;
         this.clock = clock;
         MovementRule movements = new PieceMovements();
@@ -70,6 +77,7 @@ public class GameUseCase implements GameService {
 
     private Game store(Game game) {
         repository.save(game);
+        gameUpdated.notifyGameUpdated(game);
         Optional.of(game).filter(Game::isFinished).ifPresent(gameFinished::notifyGameFinished);
         return game;
     }

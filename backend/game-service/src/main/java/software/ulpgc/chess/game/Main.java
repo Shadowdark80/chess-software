@@ -2,6 +2,7 @@ package software.ulpgc.chess.game;
 
 import com.google.gson.Gson;
 import software.ulpgc.chess.game.architecture.domain.GameFinishedObservable;
+import software.ulpgc.chess.game.architecture.domain.GameUpdatedObservable;
 import software.ulpgc.chess.game.architecture.domain.GameUseCase;
 import software.ulpgc.chess.game.architecture.ports.out.GameRepositoryPort;
 import software.ulpgc.chess.game.infrastructure.adapters.history.HistoryServiceListener;
@@ -10,6 +11,7 @@ import software.ulpgc.chess.game.infrastructure.adapters.http.GameHttpServer;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.Database;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.InMemoryGameRepository;
 import software.ulpgc.chess.game.infrastructure.adapters.persistence.JdbcGameRepository;
+import software.ulpgc.chess.game.infrastructure.adapters.realtime.RealtimeServiceListener;
 import software.ulpgc.chess.game.infrastructure.adapters.security.JwtTokenVerifier;
 
 import java.net.http.HttpClient;
@@ -21,7 +23,7 @@ public class Main {
     private static final Gson GSON = new Gson();
 
     public static void main(String[] args) {
-        GameUseCase games = new GameUseCase(repository(), gameFinished(), () -> UUID.randomUUID().toString(), Clock.systemUTC());
+        GameUseCase games = new GameUseCase(repository(), gameFinished(), gameUpdated(), () -> UUID.randomUUID().toString(), Clock.systemUTC());
         new GameHttpServer(games, new JwtTokenVerifier(tokenSecret(), Clock.systemUTC()), GSON).start(Integer.parseInt(env("PORT").orElse("8080")));
     }
 
@@ -41,6 +43,12 @@ public class Main {
         gameFinished.subscribe(new LoggingGameFinishedListener());
         env("HISTORY_SERVICE_URL").ifPresent(url -> gameFinished.subscribe(new HistoryServiceListener(url, HttpClient.newHttpClient(), GSON)));
         return gameFinished;
+    }
+
+    private static GameUpdatedObservable gameUpdated() {
+        GameUpdatedObservable gameUpdated = new GameUpdatedObservable();
+        env("REALTIME_SERVICE_URL").ifPresent(url -> gameUpdated.subscribe(new RealtimeServiceListener(url, HttpClient.newHttpClient(), GSON)));
+        return gameUpdated;
     }
 
     private static Optional<String> env(String name) {
