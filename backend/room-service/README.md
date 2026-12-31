@@ -11,15 +11,16 @@ software.ulpgc.chess.room
 ├── Main                              composition: picks adapters from the environment and starts
 ├── architecture                      standard Java only, knows no HTTP, database or tokens
 │   ├── model                         Room, RoomCode, RoomStatus, Player
-│   ├── domain                        RoomUseCase (use case)
+│   ├── domain                        RoomUseCase (use case), RoomUpdatedObservable (Observer)
 │   ├── ports
 │   │   ├── in                        RoomService
-│   │   └── out                       RoomRepositoryPort, GameDirectoryPort, RoomCodeGenerator, TokenVerifier
+│   │   └── out                       RoomRepositoryPort, GameDirectoryPort, RoomCodeGenerator, TokenVerifier, RoomUpdatedListener
 │   └── dtos                          RoomResponse, PlayerDto, ErrorResponse
 └── infrastructure/adapters
     ├── http                          RoomHttpServer, RoomController, BearerAuthentication, ErrorHandler (Javalin + Gson)
     ├── persistence                   JdbcRoomRepository (PostgreSQL), InMemoryRoomRepository, Database, SchemaMigration
     ├── game                          HttpGameDirectory (client of game-service)
+    ├── realtime                      RealtimeRoomListener (tells realtime-service)
     ├── codes                         RandomRoomCodes (SecureRandom)
     └── security                      JwtTokenVerifier (checks the tokens of authentication-service)
 ```
@@ -91,6 +92,7 @@ Every error returns `{"status": <code>, "message": "<reason>"}`, translated in o
 - **Codes:** 5 characters from an alphabet without `I`, `O`, `0` and `1`, so they can be read aloud and typed without mistakes (32⁵ ≈ 33 million codes). They are random (`SecureRandom`), so a room cannot be guessed from another one; if a code is taken, another is drawn (up to 20 times).
 - **Concurrency:** two guests joining at the same time cannot both win. Joining is a conditional update, `UPDATE rooms … WHERE code = ? AND status = 'WAITING'`: the database lets only one of them change the row, and the other gets 409. The test `jdbc_repository_lets_only_one_guest_in` launches 8 guests at once against the same room. The in-memory repository does the same with `ConcurrentHashMap.replace`.
 - **The game is created before answering**, on behalf of the guest: room-service forwards the guest's token to game-service, which checks it like any other request. room-service does not need any privileges of its own.
+- **Live updates (Observer):** when a room starts its game (`PLAYING`) or is closed (`CLOSED`), `RoomUseCase` calls `RoomUpdatedObservable.notifyRoomUpdated`. The only concrete observer, `RealtimeRoomListener`, posts `{"channel":"rooms","id":<code>,"event":"ROOM_UPDATED","data":<the room>}` to realtime-service, so the host who is waiting enters the game at once. It is asynchronous and not retried; a failing listener is logged and the join or close goes on. Opening a room is not notified: nobody is subscribed to a room that did not exist.
 - **Tokens are checked locally** with the shared `TOKEN_SECRET` (HS256), like game-service, without calling authentication-service on each request.
 
 ## Persistence
@@ -111,6 +113,7 @@ If `DB_URL` is not set, the service uses `InMemoryRoomRepository` (development o
 | `DB_URL` | (empty: in memory) | e.g. `jdbc:postgresql://room-db:5432/rooms` |
 | `DB_USER` / `DB_PASSWORD` | empty | Database credentials |
 | `GAME_SERVICE_URL` | `http://localhost:8080` | Where game-service is |
+| `REALTIME_SERVICE_URL` | (empty: no live updates) | e.g. `http://realtime-service:8085`; where the room changes are posted |
 | `TOKEN_SECRET` | **required** | The same key authentication-service signs the tokens with |
 
 ## Running
@@ -127,12 +130,13 @@ In the full deployment, the root `docker-compose.yml` starts it with its own `ro
 
 ## Verification
 
-32 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
+36 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
 - The model: valid and invalid codes, joining, joining your own room or a room in use, closing (host only, waiting only).
 - The use case with in-memory doubles: free codes after collisions, giving up when every code is taken, one waiting room per host, the guest's token passed to game-service, game-service failing (the room keeps waiting), a guest arriving late, unknown and malformed codes.
 - Both repositories (PostgreSQL through H2 in PostgreSQL mode), including 8 guests joining the same room at the same time.
 - The game-service client against a fake game-service (Javalin on a random port): body and token sent, an error answer and an unreachable service.
 - Tokens: valid, expired, signed with another key, `alg: none`, malformed, short secret.
+- The Observer: the listeners hear the game start and the room close (not the opening), and a failing listener does not stop the game. The realtime-service listener against a fake server: notice sent, 400 answer, stopped service.
 - The HTTP API end to end with every route and the codes 400, 401, 403, 404, 409 and 502.
 
 JaCoCo coverage: 94 % of lines (only `Main` is left out). Highest cyclomatic complexity per method, measured with PMD: 3.

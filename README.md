@@ -12,6 +12,7 @@ A system of rooms to play chess between two people: project for Software Enginee
 | authentication-service: credentials, login and tokens (Java 26 + Javalin + PostgreSQL) | `backend/authentication-service/` | [backend/authentication-service/README.md](backend/authentication-service/README.md) |
 | room-service: rooms with a shareable code (Java 26 + Javalin + PostgreSQL) | `backend/room-service/` | [backend/room-service/README.md](backend/room-service/README.md) |
 | history-service: finished games and their replay (Java 26 + Javalin + PostgreSQL) | `backend/history-service/` | [backend/history-service/README.md](backend/history-service/README.md) |
+| realtime-service: live updates over WebSocket (Java 26 + Javalin, no database) | `backend/realtime-service/` | [backend/realtime-service/README.md](backend/realtime-service/README.md) |
 | Gateway and load balancing | `nginx/nginx.conf` | this README |
 
 ```
@@ -24,6 +25,9 @@ browser ──► nginx :80 ──┬─► frontend (nginx serving the static f
                         │                         ▼
                         ├─► /api/history ─► history-service ───────────► history-db (PostgreSQL)
                         │   (GET only)
+                        ├─► /ws ──────────► realtime-service (memory only)
+                        │   (WebSocket)           ▲ POST /notices: every change of a game (game-service)
+                        │                         │ and of a room (room-service), internal network only
                         ├─► /api/players ─► player-service ────────────► player-db (PostgreSQL)
                         │                         ▲
                         │                         │ creates the profile
@@ -41,7 +45,7 @@ Each microservice has one responsibility and its own database; they only share d
 | `authentication-service` | Credentials (hashed passwords), login and tokens | `auth-db` | `/api/auth` | authentication-service | Done |
 | `room-service` | Putting players in touch: rooms with a shareable code | `room-db` | `/api/rooms` | ≈ matches-service (matchmaking) | Done |
 | `history-service` | Persistent record of finished games and replay | `history-db` | `/api/history` | ≈ register-service (game records) | Done |
-| `realtime-service` | WebSocket notifications (optional) | none | `/ws` | — | Optional, later |
+| `realtime-service` | Live updates over WebSocket for players and spectators | none (connections in memory) | `/ws` | — (own idea, optional in the plan) | Done |
 
 `room-service` keeps the name of what the statement asks for ("rooms", "codes", "connect two users"), and `history-service` the name of its data ("game history"); the table shows their equivalent in the class example.
 
@@ -63,6 +67,8 @@ Each microservice has one responsibility and its own database; they only share d
 | history-service | `GET /api/history/games?playerId={id}` | Finished games, most recent first (of one player, or of everybody) |
 | history-service | `GET /api/history/games/{id}` | One finished game with its moves, to replay it |
 | history-service | `POST /api/history/games` | Archive a finished game. **Internal:** only game-service calls it, through the Docker network; nginx answers 403 to it |
+| realtime-service | `WS /ws/games/{id}`, `WS /ws/rooms/{code}` | Receive every change of a game or a room as it happens (public, like the GETs: spectators can watch) |
+| realtime-service | `POST /notices` | Publish a change. **Internal:** only game-service and room-service call it; it is not under `/ws` or `/api`, so nginx does not route it |
 
 The frontend logs in through authentication-service and sends the token in `Authorization: Bearer <token>`. game-service and room-service check its signature with the shared `TOKEN_SECRET` and take the player from it, so nobody can move, open or join a room for somebody else.
 
@@ -71,6 +77,14 @@ Every error returns `{"status": <code>, "message": "<reason>"}`. The full contra
 ### Events between services
 
 When a game ends (checkmate, stalemate or resignation), game-service notifies its observers (**Observer** pattern: `GameFinishedObservable` and `GameFinishedListener`, explained in the [game-service README](backend/game-service/README.md)). One of them sends the game to history-service with `POST http://history-service:8084/api/history/games`, the same JSON as `GET /api/games/{id}`. It is asynchronous and it retries for about half a minute if history-service does not answer; history-service ignores a game it already has, so a repeated message does no harm.
+
+Every change of a game (creation, each move, the end) goes to a second observer, `GameUpdatedListener`, and room-service has the same pattern for rooms (`RoomUpdatedListener`, when the game starts or the room closes). Their listeners post the change to realtime-service (`POST http://realtime-service:8085/notices`), which sends it to every browser subscribed to that game or room:
+
+```text
+{"channel": "games", "id": "3f2a…", "event": "GAME_UPDATED", "data": { /* the game, as GET /api/games/{id} returns it */ }}
+```
+
+These notices are asynchronous and are not retried: a late notice is worthless, because the browser asks game-service for the current state every time it (re)connects. If realtime-service is down, playing still works and the browser goes back to asking every second. Notices may arrive out of order, so the browser keeps the copy of the game with more moves (a finished game counts as newer than the same position in progress).
 
 ## Running with Docker
 
@@ -92,7 +106,7 @@ Open **http://localhost** and create an account. To play against yourself, open 
 
 | Service | What it is | Port on your computer |
 |---|---|---|
-| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service, `/api/players` to player-service, `/api/auth` to authentication-service, `/api/rooms` to room-service and `/api/history` (GET only) to history-service | `NGINX_PORT` (80) |
+| `nginx` | Single entry point: `/` goes to the frontend, `/api/games` to game-service, `/api/players` to player-service, `/api/auth` to authentication-service, `/api/rooms` to room-service, `/api/history` (GET only) to history-service and `/ws` (WebSocket) to realtime-service | `NGINX_PORT` (80) |
 | `frontend` | The built React application | none (internal network only) |
 | `game-service` | Games microservice | none |
 | `game-db` | game-service's own PostgreSQL, with the `game-db-data` volume | none |
@@ -104,6 +118,7 @@ Open **http://localhost** and create an account. To play against yourself, open 
 | `room-db` | room-service's own PostgreSQL, with the `room-db-data` volume | none |
 | `history-service` | History microservice | none |
 | `history-db` | history-service's own PostgreSQL, with the `history-db-data` volume | none |
+| `realtime-service` | Live updates microservice (WebSocket); no database | none |
 
 Only nginx publishes a port. Everything else talks over the internal `chess` network, using each service name as host.
 
@@ -114,6 +129,8 @@ docker compose up -d --scale game-service=3
 ```
 
 nginx spreads the requests among the replicas in turns (*round robin*) and picks up new ones in about 10 seconds. Since games are stored in PostgreSQL and not in memory, any replica can serve any player. If a replica goes down, the others keep answering.
+
+realtime-service is the exception: run **one** replica. Its WebSocket connections live in its memory, so with two replicas a notice posted to one of them would not reach the browsers connected to the other. `ip_hash` in nginx would not fix it (game-service would still post each notice to a single replica); it would need a shared channel between the replicas, such as Redis publish/subscribe. For a classroom project one replica handles far more connections than needed, so this was left out on purpose (YAGNI).
 
 ### Checking persistence
 
@@ -153,6 +170,7 @@ After changing the code, run `docker compose up --build -d` again.
 | `TOKEN_SECRET` | 32+ random characters | Key that signs the tokens (authentication-service) and checks them (game-service, room-service). None of them starts without it |
 | `TOKEN_TTL_MINUTES` | `120` | How long a token is valid |
 | `HISTORY_SERVICE_URL` | `http://history-service:8084` | Where game-service sends the finished games. Empty: they are only written in its log |
+| `REALTIME_SERVICE_URL` | `http://realtime-service:8085` | Where game-service and room-service post every change. Empty: no live updates, the browser asks every second |
 
 The `.env` file is in `.gitignore`: credentials are never pushed to the repository.
 
@@ -162,7 +180,7 @@ Two GitHub Actions workflows, in `.github/workflows/`:
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `ci.yml` | On each push to `develop1` or `master`, and on pull requests to `master` | Tests the five microservices in parallel and saves their JaCoCo reports; runs ESLint, the tests and the build of the frontend; then starts the whole system with Docker Compose and checks it through nginx, including two players meeting in a room, a finished game reaching the history and an outside `POST` to the history being refused |
+| `ci.yml` | On each push to `develop1` or `master`, and on pull requests to `master` | Tests the six microservices in parallel and saves their JaCoCo reports; runs ESLint, the tests and the build of the frontend; then starts the whole system with Docker Compose and checks it through nginx, including two players meeting in a room, a finished game reaching the history, an outside `POST` to the history being refused, a move reaching a WebSocket opened through nginx and the internal `POST /notices` being unreachable from outside |
 | `release.yml` | When a tag like `v2.1.0` is pushed | Runs the same checks, publishes the Docker images in GitHub Container Registry with the version as their tag, and creates the GitHub release with the jars |
 
 If any check fails, nothing is published. The text of a release comes from `.github/releases/<tag>.md` if that file exists (its first line, `# v2.2.0 – …`, is the title); otherwise GitHub generates it. Each image is pushed up to 4 times, because GitHub Container Registry sometimes refuses the first push of a new version and accepts it a moment later, and one image that fails does not cancel the others.

@@ -12,11 +12,13 @@ software.ulpgc.chess.game
 ├── architecture                      standard Java only, does not know infrastructure
 │   ├── model                         Game, Board, BoardFactory, Move, Piece, Player, Coordinates,
 │   │                                 File, Rank, PieceColor, PieceType, GameStatus, GameResult
-│   ├── domain                        GameUseCase (use case), GameFinishedObservable, MoveValidator,
-│   │                                 GameReferee, KingSafety, PieceMovements, PawnMovement, MovementRule
+│   ├── domain                        GameUseCase (use case), GameFinishedObservable, GameUpdatedObservable,
+│   │                                 MoveValidator, GameReferee, KingSafety, PieceMovements, PawnMovement,
+│   │                                 MovementRule
 │   ├── ports
 │   │   ├── in                        GameService
-│   │   └── out                       GameRepositoryPort, GameFinishedListener, TokenVerifier
+│   │   └── out                       GameRepositoryPort, GameFinishedListener, GameUpdatedListener,
+│   │                                 TokenVerifier
 │   └── dtos                          CreateGameRequest, MoveRequest, GameResponse,
 │                                     MoveDto, PlayerDto, ErrorResponse
 └── infrastructure/adapters
@@ -25,6 +27,7 @@ software.ulpgc.chess.game
     ├── persistence                   JdbcGameRepository (PostgreSQL), InMemoryGameRepository,
     │                                 Database, SchemaMigration, JdbcGameReader, JdbcGameWriter
     ├── history                       HistoryServiceListener, LoggingGameFinishedListener
+    ├── realtime                      RealtimeServiceListener
     └── security                      JwtTokenVerifier
 ```
 
@@ -35,7 +38,7 @@ software.ulpgc.chess.game
 
 ### Observer: who is told when a game ends
 
-When a move ends the game (checkmate or stalemate) or a player resigns, other parts of the system must know: today history-service and the log, tomorrow perhaps realtime-service. The use case must not depend on any of them, so this is the **Observer** pattern of the course:
+When a move ends the game (checkmate or stalemate) or a player resigns, other parts of the system must know: history-service and the log. The use case must not depend on any of them, so this is the **Observer** pattern of the course:
 
 | Role in the pattern | Class | Where |
 |---|---|---|
@@ -48,6 +51,21 @@ When a move ends the game (checkmate or stalemate) or a player resigns, other pa
 - The observable only depends on the interface (**DIP**), which avoids a circular reference between the game and whoever observes it.
 - Listeners are notified in the order they subscribed. If one throws an exception, it is logged and the next ones are still notified; the move that finished the game is not affected.
 - The method is called `notifyGameFinished` and not `notifyAll`, which already exists in `Object` with another meaning.
+
+### Observer: who is told about every change
+
+realtime-service needs every change of a game (creation, each move and the end) to send it live to the players and spectators. This is a second, separate event with the same roles:
+
+| Role in the pattern | Class | Where |
+|---|---|---|
+| Observer | `GameUpdatedListener` with `onGameUpdated(Game)` | `architecture/ports/out` |
+| Observable | `GameUpdatedObservable` with `subscribe`, `unsubscribe` and `notifyGameUpdated` | `architecture/domain` |
+| Concrete observer | `RealtimeServiceListener`: `POST {REALTIME_SERVICE_URL}/notices` with `{"channel":"games","id":…,"event":"GAME_UPDATED","data":<the game>}` | `infrastructure/adapters/realtime` |
+
+- **Why two events and not one listener with two methods (ISP, SRP):** history-service only wants finished games and realtime-service wants all changes. A single `GameListener` with `onGameUpdated` and `onGameFinished` would force `HistoryServiceListener` to implement a method it does not need, and a change for one of them would touch the other. Each interface has one method and one reason to change, and the history-service listener was not modified at all.
+- `GameUseCase.store` notifies `notifyGameUpdated` after every save, and `notifyGameFinished` as well when the game has just ended. The constructor without the second observable (used by the existing tests) creates an empty one.
+- `RealtimeServiceListener` is asynchronous (2 s timeout) and does **not** retry: a late notice is worthless, because the browser asks for the current game whenever it reconnects. If realtime-service is down, the error is logged and the move is answered as usual.
+- `Main` subscribes it only if `REALTIME_SERVICE_URL` is set.
 
 ## HTTP contract
 
@@ -155,6 +173,7 @@ If `DB_URL` is not set, the service uses `InMemoryGameRepository`. It is useful 
 | `DB_USER` / `DB_PASSWORD` | empty | Database credentials. They never go in the code |
 | `TOKEN_SECRET` | **required** | Key that checks the tokens: the same value as in authentication-service, at least 32 characters |
 | `HISTORY_SERVICE_URL` | (empty: log only) | e.g. `http://history-service:8084`. When a game ends, `POST {url}/api/history/games` is sent with the game's JSON |
+| `REALTIME_SERVICE_URL` | (empty: no live updates) | e.g. `http://realtime-service:8085`. After every change of a game, `POST {url}/notices` is sent |
 
 Sending is asynchronous: the player does not wait for history-service. If it does not answer or answers 5xx, `HistoryServiceListener` tries again up to 6 times, waiting 1, 2, 4, 8 and 16 s (about half a minute, enough for a restart of history-service). Repeating is safe because history-service ignores a game it already has. A 4xx answer is not repeated. If every attempt fails, the error is logged and the game carries on: it is still in game-db, but it will not appear in the history (the retries live in memory, so they are also lost if game-service itself restarts meanwhile).
 
@@ -179,7 +198,7 @@ In the full deployment, the root `docker-compose.yml` starts it together with it
 
 ## Verification
 
-There are 100 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
+There are 104 JUnit 5 tests in `src/test/java`, with the same package structure as the code:
 - Model and the rules of each piece, with legal and illegal cases, blocking, captures, promotion, check, pinned pieces, fool's mate and stalemate.
 - The use case with in-memory doubles. It checks that the listeners are notified only once, when a game ends by checkmate, stalemate or resignation, and that a failing or unsubscribed listener does not break the move.
 - The observable: order of notification, unsubscribing, a failing listener that does not stop the others.
@@ -187,6 +206,7 @@ There are 100 JUnit 5 tests in `src/test/java`, with the same package structure 
 - The HTTP API end to end on a random port, with every route and every error code.
 - The JDBC adapter against H2 in PostgreSQL mode (tests only), including persistence after a restart.
 - The history-service listener against a fake server: the JSON sent, retries after 5xx, no retry after 4xx, giving up after the last attempt.
+- The second observer: creation, moves and the end reach `GameUpdatedListener`, only the end reaches `GameFinishedListener`, and a failing listener does not break the move. The realtime-service listener against a fake server: the notice sent, a 400 answer and a stopped service.
 - Token verification: valid, expired, tampered, signed with another key or algorithm, and malformed.
 
 Results:
